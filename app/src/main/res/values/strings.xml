@@ -1,0 +1,270 @@
+<resources>
+    <string name="app_name">BoardNest</string>
+
+    <!-- Games -->
+    <string name="game_ludo">Ludo</string>
+    <string name="game_sholo_guti">Sholo Guti</string>
+    <string name="game_dots_boxes">Dots &amp; Boxes</string>
+    <string name="game_carrom">Carrom</string>
+    <string name="game_chess">Chess</string>
+    <string name="resume_game">Resume %1$s</string>
+    <string name="match_in_progress">Match in progress</string>
+    <string name="desc_ludo">Roll, race &amp; capture</string>
+    <string name="desc_sholo_guti">Strategic 16-bead battle</string>
+    <string name="desc_dots_boxes">Connect dots, claim boxes</string>
+    <string name="desc_carrom">Flick striker, pocket coins</string>
+    <string name="desc_chess">Timeless tactical duel</string>
+    <string name="ok">OK</string>
+
+    <!-- Navigation / Actions -->
+    <string name="settings">Settings</string>
+    <string name="continue_btn">Continue</string>
+    <string name="start">Start</string>
+    <string name="play">Play</string>
+    <string name="undo">Undo</string>
+    <string name="rematch">Rematch</string>
+    <string name="home">Home</string>
+    <string name="resume">Resume</string>
+    <string name="how_to_play">How to play</string>
+    <string name="restart">Restart</string>
+    <string name="save_and_exit">Save &amp; exit</string>
+    <string name="exit_without_saving">Exit without saving</string>
+    <string name="keep_playing">Keep playing</string>
+    <string name="exit">Exit</string>
+    <string name="discard">Discard</string>
+    <string name="cancel">Cancel</string>
+    <string name="close">Close</string>
+    <string name="back">Back</string>
+    <string name="pause">Pause</string>
+    <string name="paused">Paused</string>
+    <string name="dismiss_saved_match">Discard saved match</string>
+    <string name="press_back_again_to_exit">Press back again to exit</string>
+
+    <!-- Profile -->
+    <string name="profile_section_title">Player profile</string>
+    <string name="profile_display_name">Display name</string>
+    <string name="profile_name_hint">Enter your name</string>
+    <string name="profile_change_photo">Change photo</string>
+    <string name="profile_remove_photo">Remove photo</string>
+    <string name="profile_avatar_style">Avatar style</string>
+    <string name="profile_avatar_desc">Player avatar</string>
+    <string name="profile_edit_avatar_desc">Choose profile photo</string>
+    <string name="profile_saved">Profile saved</string>
+    <string name="profile_photo_error">Could not load that image. Try another photo.</string>
+    <string name="profile_default_name">Player 1</string>
+
+    <!-- Mode screen -->
+    <string name="mode_computer">Computer</string>
+    <string name="mode_pass_play">Pass &amp; Play</string>
+    <string name="mode_same_wifi">Same Wi-Fi</string>
+    <string name="mode_bluetooth">Bluetooth</string>
+    <string name="mode_wifi_note">No internet needed</string>
+    <string name="rules_preset">Rules preset</string>
+    <string name="preset_classic">Classic</string>
+
+    <!-- Players screen -->
+    <string name="players">Players</string>
+    <string name="seat_human">Human</string>
+    <string name="seat_computer">Computer</string>
+    <string name="seat_off">Off</string>
+    <string name="default_player_2">Player 2</string>
+    <string name="default_player_3">Player 3</string>
+    <string name="default_player_4">Player 4</string>
+    <string name="edit_name_title">Player name</string>
+    <string name="edit_name_hint">Enter name</string>
+    <string name="tap_to_edit_name">Tap name to edit</string>
+    <string name="save">Save</string>
+    <string name="board_size_label">Board</string>
+
+    <!-- Difficulty screen -->
+    <string name="difficulty_easy">Easy</string>
+    <string name="difficulty_medium">Medium</string>
+    <string name="difficulty_hard">Hard</string>
+
+    <!-- Settings screen -->
+    <string name="setting_sound">Sound</string>
+    <string name="setting_vibration">Vibration</string>
+    <string name="setting_face_to_face">Face-to-face view</string>
+    <string name="setting_move_hints">Move hints</string>
+    <string name="setting_color_blind">Colour-blind marks</string>
+    <string name="state_on">On</string>
+    <string name="state_off">Off</string>
+
+    <!-- In-game / Result -->
+    <string name="you_won">You won</string>
+    <string name="you_lost">%1$s won</string>
+    <string name="match_draw">Draw</string>
+    <string name="turn_label">%1$s\'s turn</string>
+    <string name="thinking">Thinking…</string>
+    <string name="bonus_turn">Bonus turn!</string>
+    <string name="time_up_auto_move">Time up — auto move</string>
+    <string name="stat_turns">Turns</string>
+    <string name="stat_boxes">Boxes</string>
+    <string name="stat_board">Board</string>
+    <string name="stat_best_score">Best</string>
+    <string name="restart_confirm_title">Restart match?</string>
+    <string name="restart_confirm_body">Current progress will be reset.</string>
+    <string name="discard_match_title">Discard this match?</string>
+    <string name="discard_match_body">Your current progress will not be saved.</string>
+    <string name="discard_confirm_title">Discard saved match?</string>
+    <string name="discard_confirm_body">This removes your unfinished game from Home.</string>
+    <string name="leave_match_title">Leave match?</string>
+    <string name="leave_match_body">Choose whether to save your progress before returning home.</string>
+    <string name="tap_edge_hint">Tap or drag along a line between dots</string>
+
+    <!-- Rules modal -->
+    <string name="dots_rules_title">Dots &amp; Boxes rules</string>
+    <string name="dots_rules_1">Take turns drawing one line between two neighbouring dots.</string>
+    <string name="dots_rules_2">Complete the fourth side of a box to score +1 point and get a bonus turn.</string>
+    <string name="dots_rules_3">When all lines are claimed, the highest score wins. Equal scores end in a draw.</string>
+    <string name="dots_rules_4">Each turn has a 20-second timer. When time runs out, a legal line is placed automatically.</string>
+
+    <!-- Ludo -->
+    <string name="ludo_roll">Roll</string>
+    <string name="ludo_tap_die">Tap your die</string>
+    <string name="ludo_choose_token">Choose a token</string>
+    <string name="ludo_no_moves">No legal moves</string>
+    <string name="ludo_triple_six">Three sixes — turn skipped</string>
+    <string name="ludo_home_count">%1$d home</string>
+    <string name="ludo_verified_rolls">%1$d rolls verified</string>
+    <string name="ludo_preset_bd">Classic</string>
+    <string name="ludo_preset_quick">Quick Start</string>
+    <string name="ludo_preset_custom">Custom</string>
+    <string name="ludo_quick_start_hint">Exit yard on 1 or 6</string>
+    <string name="ludo_flag_exit_one_or_six">Exit yard on 1 or 6</string>
+    <string name="ludo_flag_blockade">Pair blockades</string>
+    <string name="ludo_flag_must_cut">Must capture before home lane</string>
+    <string name="ludo_flag_cancel_streak">3 sixes cancel entire streak</string>
+    <string name="ludo_rules_title">Ludo rules</string>
+    <string name="ludo_rules_1">Roll 6 (or 1 if enabled) to leave the yard. Rolling 6 grants a bonus roll, but three 6s in a row void the turn.</string>
+    <string name="ludo_rules_2">Star squares are safe. Landing on a single opponent token on a non-safe square sends it home and grants a bonus roll.</string>
+    <string name="ludo_rules_3">Two matching tokens on a non-safe square form a blockade that opponents cannot pass (when Pair blockades is on).</string>
+    <string name="ludo_rules_4">Roll the exact number to enter the center home. First player to bring all 4 tokens home wins.</string>
+
+    <!-- Sholo Guti -->
+    <string name="sholo_beads_left">%1$d</string>
+    <string name="sholo_end_chain">End chain</string>
+    <string name="sholo_chain_hint">Continue jumping or tap End chain</string>
+    <string name="sholo_preset_optional">Optional capture</string>
+    <string name="sholo_preset_forced">Forced capture</string>
+    <string name="sholo_flag_forced_capture">Forced capture chains</string>
+    <string name="sholo_flag_quick_race">Quick race (first to 8)</string>
+    <string name="sholo_captures_stat">Captures</string>
+    <string name="sholo_rules_title">Sholo Guti rules</string>
+    <string name="sholo_rules_1">Move any of your beads one step along a connected line to an empty point in any direction.</string>
+    <string name="sholo_rules_2">Capture by jumping straight over an adjacent opponent bead into an empty point directly behind it.</string>
+    <string name="sholo_rules_3">After a capture, you may chain more straight jumps in different directions on the same turn.</string>
+    <string name="sholo_rules_4">Capture all opponent beads (or block every legal move) to win. 100 quiet plies end in a draw.</string>
+
+    <!-- Offline Multiplayer (Nearby & Lobby) -->
+    <string name="nearby_title">Nearby</string>
+    <string name="nearby_subtitle_wifi">Same Wi-Fi · No internet needed</string>
+    <string name="nearby_subtitle_bt">Bluetooth · Direct link</string>
+    <string name="nearby_local_wifi_notice">Using local Wi-Fi link</string>
+    <string name="nearby_host_game">Host a game</string>
+    <string name="nearby_join">Join</string>
+    <string name="nearby_room_label">Room %1$s</string>
+    <string name="nearby_scanning">Looking for nearby rooms…</string>
+    <string name="nearby_empty_title">No rooms found</string>
+    <string name="nearby_empty_body">Make sure the host phone is on this screen or start your own room.</string>
+    <string name="nearby_scan_again">Scan again</string>
+    <string name="nearby_connecting">Connecting to %1$s…</string>
+    <string name="nearby_permission_title">Allow nearby access</string>
+    <string name="nearby_permission_body">BoardNest needs nearby device permission to discover phones around you without internet.</string>
+    <string name="nearby_allow">Allow</string>
+    <string name="nearby_permission_denied_body">Permission is turned off. Open app settings to enable nearby devices.</string>
+    <string name="nearby_open_settings">Open Settings</string>
+    <string name="nearby_bt_off_title">Bluetooth is off</string>
+    <string name="nearby_bt_off_body">Turn on Bluetooth to find and join a nearby match.</string>
+    <string name="nearby_turn_on_bt">Turn on Bluetooth</string>
+    <string name="nearby_wifi_off_title">Wi-Fi is off</string>
+    <string name="nearby_wifi_off_body">Turn on Wi-Fi to connect phones without internet.</string>
+    <string name="nearby_turn_on_wifi">Turn on Wi-Fi</string>
+    <string name="nearby_preview_lobby">Preview lobby</string>
+
+    <!-- Lobby -->
+    <string name="lobby_role_host">Host</string>
+    <string name="lobby_role_ready">Ready</string>
+    <string name="lobby_role_waiting">Waiting</string>
+    <string name="lobby_role_computer">Computer</string>
+    <string name="lobby_role_open">Open seat</string>
+    <string name="lobby_add_computer">Add computer</string>
+    <string name="lobby_ready_btn">Ready</string>
+    <string name="lobby_not_ready_btn">Not ready</string>
+    <string name="lobby_leave_title">Leave room?</string>
+    <string name="lobby_leave_body">Leaving will disconnect you from this lobby.</string>
+    <string name="lobby_leave_confirm">Leave</string>
+    <string name="lobby_kick">Remove</string>
+    <string name="lobby_rules_summary">Rules</string>
+    <string name="lobby_waiting_for_players">Waiting for players to get ready</string>
+
+    <!-- Multiplayer In-Game / Pause / Result -->
+    <string name="mp_reconnecting">Reconnecting… %1$ds</string>
+    <string name="mp_host_disconnected_title">Host disconnected</string>
+    <string name="mp_host_disconnected_body">The host left or lost connection. This match has ended.</string>
+    <string name="mp_return_home">Return home</string>
+    <string name="mp_afk_banner">%1$s missed 3 turns</string>
+    <string name="mp_hand_to_computer">Hand to Computer</string>
+    <string name="mp_wait">Wait</string>
+    <string name="mp_match_stays_live">Match stays live while paused</string>
+    <string name="mp_leave_match">Leave match</string>
+    <string name="mp_leave_match_confirm_title">Leave live match?</string>
+    <string name="mp_leave_match_confirm_body">Other players will be notified when you leave.</string>
+    <string name="mp_fair_dice_verified">Fair dice verified</string>
+    <string name="mp_roll_check_failed">Roll check failed</string>
+    <string name="mp_waiting_for_host">Waiting for host</string>
+    <string name="mp_accept_rematch">Accept rematch</string>
+    <string name="mp_guest_wants_rematch">%1$s wants a rematch</string>
+
+    <!-- About & Developer Credit -->
+    <string name="about_section_title">About</string>
+    <string name="developer_credit">Developed by AHAMMED ULLAH NASIM</string>
+    <string name="settings_version_format">Version %1$s</string>
+    <string name="settings_match_stays_live">Match stays live while in settings</string>
+
+    <!-- Carrom -->
+    <string name="carrom_preset_classic">Classic</string>
+    <string name="carrom_preset_icf">Official ICF</string>
+    <string name="carrom_preset_freestyle">Freestyle</string>
+    <string name="carrom_preset_disc_pool">Disc Pool</string>
+    <string name="carrom_baseline_hint">Slide to place · Drag back to shoot</string>
+    <string name="carrom_pocketed_count">%1$d pocketed</string>
+    <string name="carrom_score_pts">%1$d pts</string>
+    <string name="carrom_queen_label">Queen</string>
+    <string name="carrom_queen_covered">Queen covered</string>
+    <string name="carrom_queen_pending">Cover Queen</string>
+    <string name="carrom_cover_queen">Cover the Queen on this shot</string>
+    <string name="carrom_queen_returned">Queen returned to center</string>
+    <string name="carrom_foul_returned">Foul — coin returned</string>
+    <string name="carrom_overlap_warning">Slide clear of coins</string>
+    <string name="carrom_release_cancelled">Release cancelled</string>
+    <string name="carrom_white_label">White</string>
+    <string name="carrom_black_label">Black</string>
+    <string name="carrom_stat_points">Points</string>
+    <string name="carrom_stat_pocketed">Pocketed</string>
+    <string name="carrom_rules_title">Carrom rules</string>
+    <string name="carrom_rules_1">Slide your striker along the baseline, pull back to aim, and release outside the cancel ring to shoot.</string>
+    <string name="carrom_rules_2">Pocket your own coins to keep your turn. In Classic and Official ICF, cover the Queen with an own coin on the same or next shot.</string>
+    <string name="carrom_rules_3">Pocketing the striker is a foul and returns a coin (or owes a due coin). Pocketing your last coin before covering the Queen loses the board.</string>
+    <string name="carrom_rules_4">Each turn has a 30-second timer. If time runs out, the turn passes cleanly without a foul.</string>
+
+    <!-- Chess -->
+    <string name="chess_clock_label">Clock</string>
+    <string name="chess_clock_untimed">Untimed</string>
+    <string name="chess_clock_5">5:00</string>
+    <string name="chess_clock_10">10:00</string>
+    <string name="chess_clock_15">15:00</string>
+    <string name="chess_check">Check</string>
+    <string name="chess_promote_title">Promote pawn</string>
+    <string name="chess_resign">Resign</string>
+    <string name="chess_offer_draw">Offer draw</string>
+    <string name="chess_draw_offered">%1$s offers a draw</string>
+    <string name="chess_accept">Accept</string>
+    <string name="chess_decline">Decline</string>
+    <string name="chess_stat_moves">Moves</string>
+    <string name="chess_rules_title">Chess rules</string>
+    <string name="chess_rules_1">Tap or drag a piece to any legal square. Castling, en passant, and pawn promotion follow standard FIDE rules.</string>
+    <string name="chess_rules_2">Win by checkmating the opponent king, resignation, or timeout when the opponent has mating material.</string>
+    <string name="chess_rules_3">Games end in a draw by stalemate, threefold repetition, 50-move rule, insufficient material, or agreed draw.</string>
+    <string name="chess_rules_4">Clocks pause automatically when you open Pause, Settings, or leave the app during offline matches.</string>
+</resources>

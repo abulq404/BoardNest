@@ -1,0 +1,935 @@
+package com.example.ui
+
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import com.example.core.engine.GameId
+import com.example.core.engine.MatchMode
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.app.session.ActiveResultSummary
+import com.example.app.session.CarromSessionUiState
+import com.example.app.session.ChessSessionUiState
+import com.example.app.session.DotsSessionUiState
+import com.example.app.session.LudoSessionUiState
+import com.example.app.session.SholoSessionUiState
+import com.example.games.dots.DotsAndBoxesEngine
+import com.example.multiplayer.session.MultiplayerSessionManager
+import com.example.multiplayer.session.RematchStatus
+import com.example.ui.screens.AfkTakeoverBanner
+import com.example.ui.screens.CarromScreen
+import com.example.ui.screens.ChessScreen
+import com.example.ui.screens.DifficultyScreen
+import com.example.ui.screens.DotsAndBoxesScreen
+import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.HostDisconnectedDialog
+import com.example.ui.screens.LobbyScreen
+import com.example.ui.screens.LudoScreen
+import com.example.ui.screens.ModeScreen
+import com.example.ui.screens.NearbyScreen
+import com.example.ui.screens.PausedScreen
+import com.example.ui.screens.PlayersScreen
+import com.example.ui.screens.ReconnectingPill
+import com.example.ui.screens.ResultScreen
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.SholoGutiScreen
+import com.example.ui.screens.SplashScreen
+import com.example.ui.theme.BoardNestTheme
+import kotlinx.serialization.Serializable
+
+@Serializable data object SplashRoute
+@Serializable data object HomeRoute
+@Serializable data object ModeRoute
+@Serializable data object PlayersRoute
+@Serializable data object DifficultyRoute
+@Serializable data object NearbyRoute
+@Serializable data object LobbyRoute
+@Serializable data object DotsGameRoute
+@Serializable data object LudoGameRoute
+@Serializable data object SholoGutiGameRoute
+@Serializable data object CarromGameRoute
+@Serializable data object ChessGameRoute
+@Serializable data object PausedRoute
+@Serializable data object ResultRoute
+@Serializable data object SettingsRoute
+
+private fun routeForGame(gameId: GameId): Any = when (gameId) {
+    GameId.LUDO -> LudoGameRoute
+    GameId.SHOLO_GUTI -> SholoGutiGameRoute
+    GameId.CARROM -> CarromGameRoute
+    GameId.CHESS -> ChessGameRoute
+    else -> DotsGameRoute
+}
+
+@Composable
+fun BoardNestApp(
+    viewModel: BoardNestViewModel = viewModel(),
+) {
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val profile by viewModel.profile.collectAsStateWithLifecycle()
+    val avatarBitmap by viewModel.avatarBitmap.collectAsStateWithLifecycle()
+    val profileError by viewModel.profileError.collectAsStateWithLifecycle()
+    val savedMatch by viewModel.savedMatch.collectAsStateWithLifecycle()
+    val setup by viewModel.setup.collectAsStateWithLifecycle()
+    val activeGameId by viewModel.activeGameId.collectAsStateWithLifecycle()
+    val dotsSession by viewModel.dotsSession.collectAsStateWithLifecycle()
+    val ludoSession by viewModel.ludoSession.collectAsStateWithLifecycle()
+    val sholoSession by viewModel.sholoSession.collectAsStateWithLifecycle()
+    val carromSession by viewModel.carromSession.collectAsStateWithLifecycle()
+    val chessSession by viewModel.chessSession.collectAsStateWithLifecycle()
+    val lastResult by viewModel.lastResult.collectAsStateWithLifecycle()
+    val stats by viewModel.stats.collectAsStateWithLifecycle()
+    val isMpActive by viewModel.isMultiplayerActive.collectAsStateWithLifecycle()
+    val nearbyState by viewModel.nearbyState.collectAsStateWithLifecycle()
+    val lobbyState by viewModel.lobbyState.collectAsStateWithLifecycle()
+    val mpOverlay by viewModel.mpOverlayState.collectAsStateWithLifecycle()
+    val mpDotsState by viewModel.mpDotsState.collectAsStateWithLifecycle()
+    val mpLudoState by viewModel.mpLudoState.collectAsStateWithLifecycle()
+    val mpSholoState by viewModel.mpSholoState.collectAsStateWithLifecycle()
+    val mpSholoSelected by viewModel.mpSholoSelectedNode.collectAsStateWithLifecycle()
+    val mpCarromState by viewModel.mpCarromState.collectAsStateWithLifecycle()
+    val mpChessState by viewModel.mpChessState.collectAsStateWithLifecycle()
+    val mpChessSelected by viewModel.mpChessSelectedSquare.collectAsStateWithLifecycle()
+    val mpChessPromotion by viewModel.mpChessPromotion.collectAsStateWithLifecycle()
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> {
+                    viewModel.saveOnStop()
+                    viewModel.onAppBackgrounded()
+                }
+                Lifecycle.Event.ON_START -> viewModel.onAppForegrounded()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    BoardNestTheme {
+        val navController = rememberNavController()
+        var autoPausedForSettings by remember { mutableStateOf(false) }
+
+        val openSettings: (Boolean) -> Unit = { fromActiveGame ->
+            viewModel.playTap()
+            if (fromActiveGame && !isMpActive) {
+                viewModel.setMatchPaused(true)
+                autoPausedForSettings = true
+            } else {
+                autoPausedForSettings = false
+            }
+            navController.navigate(SettingsRoute) {
+                launchSingleTop = true
+            }
+        }
+
+        LaunchedEffect(Unit) {
+            viewModel.mpEvents.collect { event ->
+                when (event) {
+                    MultiplayerSessionManager.SessionEvent.OpenLobby -> {
+                        navController.navigate(LobbyRoute) { launchSingleTop = true }
+                    }
+                    is MultiplayerSessionManager.SessionEvent.MatchStarted -> {
+                        navController.navigate(routeForGame(event.gameId)) {
+                            popUpTo(HomeRoute) { inclusive = false }
+                            launchSingleTop = true
+                        }
+                    }
+                    MultiplayerSessionManager.SessionEvent.HostClosedRoom -> Unit
+                    MultiplayerSessionManager.SessionEvent.ReturnToNearby -> {
+                        navController.popBackStack(NearbyRoute, inclusive = false)
+                    }
+                    is MultiplayerSessionManager.SessionEvent.Kicked -> {
+                        navController.navigate(HomeRoute) { popUpTo(HomeRoute) { inclusive = true } }
+                    }
+                }
+            }
+        }
+
+        val mpDotsOutcome = androidx.compose.runtime.remember(mpDotsState) {
+            mpDotsState?.let { DotsAndBoxesEngine().isTerminal(it) }
+        }
+        val mpLudoOutcome = androidx.compose.runtime.remember(mpLudoState) {
+            mpLudoState?.let { viewModel.ludoEngine.isTerminal(it) }
+        }
+        val mpSholoOutcome = androidx.compose.runtime.remember(mpSholoState) {
+            mpSholoState?.let { viewModel.sholoEngine.isTerminal(it) }
+        }
+        val mpCarromOutcome = androidx.compose.runtime.remember(mpCarromState) {
+            mpCarromState?.let { viewModel.carromEngine.isTerminal(it) }
+        }
+        val mpChessOutcome = androidx.compose.runtime.remember(mpChessState) {
+            mpChessState?.let { viewModel.chessEngine.isTerminal(it) }
+        }
+        val isLiveMpMatch = isMpActive && (
+            (mpDotsState != null && mpDotsOutcome == null) ||
+                (mpLudoState != null && mpLudoOutcome == null) ||
+                (mpSholoState != null && mpSholoOutcome == null) ||
+                (mpCarromState != null && mpCarromOutcome == null) ||
+                (mpChessState != null && mpChessOutcome == null)
+            )
+
+        LaunchedEffect(
+            dotsSession.outcome,
+            ludoSession.outcome,
+            sholoSession.outcome,
+            carromSession.outcome,
+            chessSession.outcome,
+            mpDotsOutcome,
+            mpLudoOutcome,
+            mpSholoOutcome,
+            mpCarromOutcome,
+            mpChessOutcome,
+            isMpActive,
+        ) {
+            val dest = navController.currentBackStackEntry?.destination ?: return@LaunchedEffect
+            when {
+                !isMpActive && dotsSession.outcome != null && dest.hasRoute<DotsGameRoute>() -> {
+                    navController.navigate(ResultRoute) { popUpTo(DotsGameRoute) { inclusive = true } }
+                }
+                !isMpActive && ludoSession.outcome != null && dest.hasRoute<LudoGameRoute>() -> {
+                    navController.navigate(ResultRoute) { popUpTo(LudoGameRoute) { inclusive = true } }
+                }
+                !isMpActive && sholoSession.outcome != null && dest.hasRoute<SholoGutiGameRoute>() -> {
+                    navController.navigate(ResultRoute) { popUpTo(SholoGutiGameRoute) { inclusive = true } }
+                }
+                !isMpActive && carromSession.outcome != null && dest.hasRoute<CarromGameRoute>() -> {
+                    navController.navigate(ResultRoute) { popUpTo(CarromGameRoute) { inclusive = true } }
+                }
+                !isMpActive && chessSession.outcome != null && dest.hasRoute<ChessGameRoute>() -> {
+                    navController.navigate(ResultRoute) { popUpTo(ChessGameRoute) { inclusive = true } }
+                }
+                isMpActive && mpDotsOutcome != null && dest.hasRoute<DotsGameRoute>() -> {
+                    navController.navigate(ResultRoute) { popUpTo(DotsGameRoute) { inclusive = true } }
+                }
+                isMpActive && mpLudoOutcome != null && dest.hasRoute<LudoGameRoute>() -> {
+                    navController.navigate(ResultRoute) { popUpTo(LudoGameRoute) { inclusive = true } }
+                }
+                isMpActive && mpSholoOutcome != null && dest.hasRoute<SholoGutiGameRoute>() -> {
+                    navController.navigate(ResultRoute) { popUpTo(SholoGutiGameRoute) { inclusive = true } }
+                }
+                isMpActive && mpCarromOutcome != null && dest.hasRoute<CarromGameRoute>() -> {
+                    navController.navigate(ResultRoute) { popUpTo(CarromGameRoute) { inclusive = true } }
+                }
+                isMpActive && mpChessOutcome != null && dest.hasRoute<ChessGameRoute>() -> {
+                    navController.navigate(ResultRoute) { popUpTo(ChessGameRoute) { inclusive = true } }
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing),
+        ) {
+            NavHost(
+                navController = navController,
+                startDestination = SplashRoute,
+                enterTransition = { fadeIn(animationSpec = tween(160)) },
+                exitTransition = { fadeOut(animationSpec = tween(120)) },
+                popEnterTransition = { fadeIn(animationSpec = tween(160)) },
+                popExitTransition = { fadeOut(animationSpec = tween(120)) },
+            ) {
+                composable<SplashRoute>(
+                    enterTransition = { EnterTransition.None },
+                    exitTransition = { ExitTransition.None },
+                ) {
+                    SplashScreen(
+                        onFinished = {
+                            navController.navigate(HomeRoute) {
+                                popUpTo(SplashRoute) { inclusive = true }
+                                launchSingleTop = true
+                            }
+                        },
+                    )
+                }
+
+                composable<HomeRoute>(
+                    enterTransition = {
+                        if (initialState.destination.hasRoute<SplashRoute>()) {
+                            EnterTransition.None
+                        } else {
+                            fadeIn(animationSpec = tween(160))
+                        }
+                    },
+                ) {
+                    HomeScreen(
+                        savedMatch = savedMatch,
+                        settings = settings,
+                        onResumeSaved = {
+                            val resumed = viewModel.resumeSavedMatch()
+                            if (resumed != null) {
+                                navController.navigate(routeForGame(resumed)) {
+                                    launchSingleTop = true
+                                }
+                            }
+                        },
+                        onDiscardSaved = { viewModel.discardSavedMatch() },
+                        onSelectGame = { gameId ->
+                            viewModel.selectGame(gameId)
+                            navController.navigate(ModeRoute) {
+                                launchSingleTop = true
+                            }
+                        },
+                        onOpenSettings = { openSettings(false) },
+                    )
+                }
+
+                composable<ModeRoute> {
+                    ModeScreen(
+                        setup = setup,
+                        settings = settings,
+                        onBack = { navController.popBackStack() },
+                        onOpenSettings = { openSettings(false) },
+                        onSelectMode = { viewModel.selectMode(it) },
+                        onApplyLudoPreset = { viewModel.applyLudoPreset(it) },
+                        onToggleLudoExitOneOrSix = { viewModel.toggleLudoExitOneOrSix() },
+                        onToggleLudoBlockade = { viewModel.toggleLudoBlockade() },
+                        onToggleLudoMustCut = { viewModel.toggleLudoMustCut() },
+                        onToggleLudoCancelStreak = { viewModel.toggleLudoCancelStreak() },
+                        onToggleSholoForced = { viewModel.toggleSholoForcedCapture() },
+                        onToggleSholoQuickRace = { viewModel.toggleSholoQuickRace() },
+                        onSelectCarromPreset = { viewModel.selectCarromPreset(it) },
+                        onSelectChessClock = { viewModel.selectChessClock(it) },
+                        onContinue = {
+                            when (setup.selectedMode) {
+                                MatchMode.COMPUTER -> navController.navigate(DifficultyRoute)
+                                MatchMode.SAME_WIFI, MatchMode.BLUETOOTH -> {
+                                    viewModel.openNearbySession()
+                                    navController.navigate(NearbyRoute)
+                                }
+                                else -> navController.navigate(PlayersRoute)
+                            }
+                        },
+                    )
+                }
+
+                composable<NearbyRoute> {
+                    NearbyScreen(
+                        gameId = setup.selectedGame,
+                        matchMode = setup.selectedMode,
+                        state = nearbyState,
+                        profile = profile,
+                        avatarBitmap = avatarBitmap,
+                        onBack = {
+                            viewModel.leaveMultiplayerSession()
+                            navController.popBackStack()
+                        },
+                        onStartScan = { viewModel.startNearbyScan() },
+                        onHostRoom = { viewModel.hostNearbyRoom() },
+                        onJoinRoom = { viewModel.joinNearbyRoom(it) },
+                        onCancelConnect = { viewModel.cancelNearbyConnect() },
+                        onOpenDebugPreviewLobby = { viewModel.openDebugPreviewLobby() },
+                        onUpdateProfileName = {
+                            viewModel.updateProfileDisplayName(it)
+                            viewModel.syncMultiplayerProfile()
+                        },
+                        onPhotoPicked = {
+                            viewModel.setProfilePhoto(it)
+                            viewModel.syncMultiplayerProfile()
+                        },
+                        onOpenSettings = { openSettings(false) },
+                    )
+                }
+
+                composable<LobbyRoute> {
+                    LobbyScreen(
+                        lobby = lobbyState,
+                        profile = profile,
+                        localAvatarBitmap = avatarBitmap,
+                        onLeaveConfirmed = {
+                            viewModel.leaveMultiplayerSession()
+                            navController.navigate(HomeRoute) {
+                                popUpTo(HomeRoute) { inclusive = true }
+                            }
+                        },
+                        onAddComputer = { viewModel.addLobbyComputer() },
+                        onRemoveSeat = { viewModel.removeLobbySeat(it) },
+                        onToggleReady = { viewModel.toggleLobbyReady() },
+                        onUpdateRules = { viewModel.updateLobbyRules(it) },
+                        onStartMatch = { viewModel.startMultiplayerMatch() },
+                        onUpdateProfileName = {
+                            viewModel.updateProfileDisplayName(it)
+                            viewModel.syncMultiplayerProfile()
+                        },
+                        onPhotoPicked = {
+                            viewModel.setProfilePhoto(it)
+                            viewModel.syncMultiplayerProfile()
+                        },
+                        onOpenSettings = { openSettings(false) },
+                    )
+                }
+
+                composable<PlayersRoute> {
+                    PlayersScreen(
+                        setup = setup,
+                        settings = settings,
+                        profile = profile,
+                        avatarBitmap = avatarBitmap,
+                        onBack = { navController.popBackStack() },
+                        onOpenSettings = { openSettings(false) },
+                        onCycleSeatKind = { viewModel.cycleSeatKind(it) },
+                        onUpdateSeatName = { idx, name -> viewModel.updateSeatName(idx, name) },
+                        onSelectGridSize = { viewModel.selectDotsGridSize(it) },
+                        onStart = {
+                            val gameId = viewModel.startConfiguredMatch()
+                            navController.navigate(routeForGame(gameId)) {
+                                popUpTo(HomeRoute) { inclusive = false }
+                            }
+                        },
+                    )
+                }
+
+                composable<DifficultyRoute> {
+                    DifficultyScreen(
+                        setup = setup,
+                        settings = settings,
+                        onBack = { navController.popBackStack() },
+                        onOpenSettings = { openSettings(false) },
+                        onSelectDifficulty = { viewModel.selectDifficulty(it) },
+                        onSelectGridSize = { viewModel.selectDotsGridSize(it) },
+                        onPlay = {
+                            val gameId = viewModel.startConfiguredMatch()
+                            navController.navigate(routeForGame(gameId)) {
+                                popUpTo(HomeRoute) { inclusive = false }
+                            }
+                        },
+                    )
+                }
+
+                composable<DotsGameRoute> {
+                    val effectiveDotsSession = if (isMpActive) {
+                        DotsSessionUiState(
+                            state = mpDotsState,
+                            mode = setup.selectedMode,
+                            outcome = mpDotsOutcome,
+                            turnTimeRemainingSec = mpDotsState?.timeRemainingSec ?: 0,
+                            turnTimeTotalSec = 20,
+                            toastMessageKey = mpOverlay.toastMessage,
+                        )
+                    } else dotsSession
+                    DotsAndBoxesScreen(
+                        session = effectiveDotsSession,
+                        settings = settings,
+                        profile = profile,
+                        avatarBitmap = avatarBitmap,
+                        localSeatIndex = if (isMpActive) mpOverlay.localSeatIndex else 0,
+                        isMultiplayer = isMpActive,
+                        multiplayerOverlayTop = if (isMpActive) {
+                            {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    ReconnectingPill(secondsLeft = mpOverlay.reconnectingSecondsLeft)
+                                    AfkTakeoverBanner(
+                                        prompt = mpOverlay.afkPrompt,
+                                        isHost = mpOverlay.isHost,
+                                        onHandToComputer = { mpOverlay.afkPrompt?.let { viewModel.handoverAfkSeat(it.seatIndex) } },
+                                        onWait = { viewModel.dismissAfkPrompt() },
+                                    )
+                                }
+                            }
+                        } else null,
+                        onEdgeTapped = { if (isMpActive) viewModel.onMpEdgeTap(it) else viewModel.onEdgeTapped(it) },
+                        onBlockedEdgeTouch = { if (!isMpActive) viewModel.playBlockedTick() },
+                        onOpenSettings = { openSettings(true) },
+                        onPause = {
+                            if (!isMpActive) viewModel.setMatchPaused(true)
+                            navController.navigate(PausedRoute)
+                        },
+                        onExitZeroMove = {
+                            if (isMpActive) viewModel.leaveMultiplayerSession() else viewModel.exitWithoutSavingMatch()
+                            navController.navigate(HomeRoute) {
+                                popUpTo(HomeRoute) { inclusive = true }
+                            }
+                        },
+                    )
+                }
+
+                composable<LudoGameRoute> {
+                    val effectiveLudoSession = if (isMpActive) {
+                        LudoSessionUiState(
+                            state = mpLudoState,
+                            mode = setup.selectedMode,
+                            outcome = mpLudoOutcome,
+                            dieDisplayValue = mpLudoState?.currentRoll ?: 6,
+                            turnTimeRemainingSec = mpLudoState?.timeRemainingSec ?: 0,
+                            turnTimeTotalSec = 30,
+                            toastMessageKey = mpOverlay.toastMessage,
+                        )
+                    } else ludoSession
+                    LudoScreen(
+                        session = effectiveLudoSession,
+                        engine = viewModel.ludoEngine,
+                        settings = settings,
+                        profile = profile,
+                        avatarBitmap = avatarBitmap,
+                        localSeatIndex = if (isMpActive) mpOverlay.localSeatIndex else 0,
+                        isMultiplayer = isMpActive,
+                        multiplayerOverlayTop = if (isMpActive) {
+                            {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    ReconnectingPill(secondsLeft = mpOverlay.reconnectingSecondsLeft)
+                                    AfkTakeoverBanner(
+                                        prompt = mpOverlay.afkPrompt,
+                                        isHost = mpOverlay.isHost,
+                                        onHandToComputer = { mpOverlay.afkPrompt?.let { viewModel.handoverAfkSeat(it.seatIndex) } },
+                                        onWait = { viewModel.dismissAfkPrompt() },
+                                    )
+                                }
+                            }
+                        } else null,
+                        onRollDie = { if (isMpActive) viewModel.onMpLudoRoll() else viewModel.onLudoRoll() },
+                        onTokenTap = { if (isMpActive) viewModel.onMpLudoTokenTap(it) else viewModel.onLudoTokenTap(it) },
+                        onBlockedTap = { if (!isMpActive) viewModel.playBlockedTick() },
+                        onOpenSettings = { openSettings(true) },
+                        onPause = {
+                            if (!isMpActive) viewModel.setMatchPaused(true)
+                            navController.navigate(PausedRoute)
+                        },
+                        onExitZeroMove = {
+                            if (isMpActive) viewModel.leaveMultiplayerSession() else viewModel.exitWithoutSavingMatch()
+                            navController.navigate(HomeRoute) {
+                                popUpTo(HomeRoute) { inclusive = true }
+                            }
+                        },
+                    )
+                }
+
+                composable<SholoGutiGameRoute> {
+                    val effectiveSholoSession = if (isMpActive) {
+                        SholoSessionUiState(
+                            state = mpSholoState,
+                            mode = setup.selectedMode,
+                            outcome = mpSholoOutcome,
+                            selectedNodeId = mpSholoSelected,
+                            turnTimeRemainingSec = mpSholoState?.timeRemainingSec ?: 0,
+                            turnTimeTotalSec = 30,
+                            toastMessageKey = mpOverlay.toastMessage,
+                        )
+                    } else sholoSession
+                    SholoGutiScreen(
+                        session = effectiveSholoSession,
+                        engine = viewModel.sholoEngine,
+                        settings = settings,
+                        profile = profile,
+                        avatarBitmap = avatarBitmap,
+                        localSeatIndex = if (isMpActive) mpOverlay.localSeatIndex else 0,
+                        isMultiplayer = isMpActive,
+                        multiplayerOverlayTop = if (isMpActive) {
+                            {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    ReconnectingPill(secondsLeft = mpOverlay.reconnectingSecondsLeft)
+                                    AfkTakeoverBanner(
+                                        prompt = mpOverlay.afkPrompt,
+                                        isHost = mpOverlay.isHost,
+                                        onHandToComputer = { mpOverlay.afkPrompt?.let { viewModel.handoverAfkSeat(it.seatIndex) } },
+                                        onWait = { viewModel.dismissAfkPrompt() },
+                                    )
+                                }
+                            }
+                        } else null,
+                        onNodeTap = { if (isMpActive) viewModel.onMpSholoNodeTap(it) else viewModel.onSholoNodeTap(it) },
+                        onEndChain = { if (isMpActive) viewModel.onMpSholoEndChain() else viewModel.onSholoEndChain() },
+                        onOpenSettings = { openSettings(true) },
+                        onPause = {
+                            if (!isMpActive) viewModel.setMatchPaused(true)
+                            navController.navigate(PausedRoute)
+                        },
+                        onExitZeroMove = {
+                            if (isMpActive) viewModel.leaveMultiplayerSession() else viewModel.exitWithoutSavingMatch()
+                            navController.navigate(HomeRoute) {
+                                popUpTo(HomeRoute) { inclusive = true }
+                            }
+                        },
+                    )
+                }
+
+                composable<CarromGameRoute> {
+                    val effectiveCarromSession = if (isMpActive) {
+                        CarromSessionUiState(
+                            state = mpCarromState,
+                            mode = setup.selectedMode,
+                            outcome = mpCarromOutcome,
+                            turnTimeRemainingSec = mpCarromState?.timeRemainingSec ?: 0,
+                            turnTimeTotalSec = 30,
+                            toastMessageKey = mpOverlay.toastMessage,
+                        )
+                    } else carromSession
+                    CarromScreen(
+                        session = effectiveCarromSession,
+                        settings = settings,
+                        profile = profile,
+                        avatarBitmap = avatarBitmap,
+                        localSeatIndex = if (isMpActive) mpOverlay.localSeatIndex else 0,
+                        isMultiplayer = isMpActive,
+                        multiplayerOverlayTop = if (isMpActive) {
+                            {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    ReconnectingPill(secondsLeft = mpOverlay.reconnectingSecondsLeft)
+                                    AfkTakeoverBanner(
+                                        prompt = mpOverlay.afkPrompt,
+                                        isHost = mpOverlay.isHost,
+                                        onHandToComputer = { mpOverlay.afkPrompt?.let { viewModel.handoverAfkSeat(it.seatIndex) } },
+                                        onWait = { viewModel.dismissAfkPrompt() },
+                                    )
+                                }
+                            }
+                        } else null,
+                        onShoot = { basePos, dx, dy, power ->
+                            if (isMpActive) viewModel.onMpCarromShoot(basePos, dx, dy, power)
+                            else viewModel.onCarromShoot(basePos, dx, dy, power)
+                        },
+                        onOpenSettings = { openSettings(true) },
+                        onPause = {
+                            if (!isMpActive) viewModel.setMatchPaused(true)
+                            navController.navigate(PausedRoute)
+                        },
+                        onExitZeroMove = {
+                            if (isMpActive) viewModel.leaveMultiplayerSession() else viewModel.exitWithoutSavingMatch()
+                            navController.navigate(HomeRoute) {
+                                popUpTo(HomeRoute) { inclusive = true }
+                            }
+                        },
+                    )
+                }
+
+                composable<ChessGameRoute> {
+                    val effectiveChessSession = if (isMpActive) {
+                        ChessSessionUiState(
+                            state = mpChessState,
+                            mode = setup.selectedMode,
+                            outcome = mpChessOutcome,
+                            toastMessageKey = mpOverlay.toastMessage,
+                        )
+                    } else chessSession
+                    ChessScreen(
+                        session = effectiveChessSession,
+                        engine = viewModel.chessEngine,
+                        settings = settings,
+                        profile = profile,
+                        avatarBitmap = avatarBitmap,
+                        localSeatIndex = if (isMpActive) mpOverlay.localSeatIndex else 0,
+                        isMultiplayer = isMpActive,
+                        selectedSquareOverride = if (isMpActive) mpChessSelected else null,
+                        pendingPromotionOverride = if (isMpActive) mpChessPromotion else null,
+                        multiplayerOverlayTop = if (isMpActive) {
+                            {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    ReconnectingPill(secondsLeft = mpOverlay.reconnectingSecondsLeft)
+                                    AfkTakeoverBanner(
+                                        prompt = mpOverlay.afkPrompt,
+                                        isHost = mpOverlay.isHost,
+                                        onHandToComputer = { mpOverlay.afkPrompt?.let { viewModel.handoverAfkSeat(it.seatIndex) } },
+                                        onWait = { viewModel.dismissAfkPrompt() },
+                                    )
+                                }
+                            }
+                        } else null,
+                        onSquareTap = { if (isMpActive) viewModel.onMpChessSquareTap(it) else viewModel.onChessSquareTap(it) },
+                        onDragMove = { from, to -> if (isMpActive) viewModel.onMpChessDragMove(from, to) else viewModel.onChessDragMove(from, to) },
+                        onSelectPromotion = { if (isMpActive) viewModel.onMpChessPromotionSelect(it) else viewModel.onChessPromotionSelect(it) },
+                        onDismissPromotion = { if (isMpActive) viewModel.dismissMpChessPromotion() else viewModel.dismissChessPromotion() },
+                        onRespondDraw = { if (isMpActive) viewModel.onMpChessRespondDraw(it) else viewModel.onChessRespondDraw(it) },
+                        onOpenSettings = { openSettings(true) },
+                        onPause = {
+                            if (!isMpActive) viewModel.setMatchPaused(true)
+                            navController.navigate(PausedRoute)
+                        },
+                        onExitZeroMove = {
+                            if (isMpActive) viewModel.leaveMultiplayerSession() else viewModel.exitWithoutSavingMatch()
+                            navController.navigate(HomeRoute) {
+                                popUpTo(HomeRoute) { inclusive = true }
+                            }
+                        },
+                    )
+                }
+
+                composable<PausedRoute> {
+                    val effectiveActiveGame = if (isMpActive) lobbyState.gameId else activeGameId
+                    PausedScreen(
+                        activeGameId = effectiveActiveGame,
+                        isMultiplayer = isMpActive,
+                        onLeaveMultiplayer = {
+                            viewModel.leaveMultiplayerSession()
+                            navController.navigate(HomeRoute) {
+                                popUpTo(HomeRoute) { inclusive = true }
+                            }
+                        },
+                        onChessOfferDraw = if (effectiveActiveGame == GameId.CHESS) {
+                            {
+                                if (isMpActive) viewModel.onMpChessOfferDraw() else viewModel.onChessOfferDraw()
+                            }
+                        } else null,
+                        onChessResign = if (effectiveActiveGame == GameId.CHESS) {
+                            {
+                                if (isMpActive) viewModel.onMpChessResign() else viewModel.onChessResign()
+                                navController.popBackStack()
+                            }
+                        } else null,
+                        onResume = {
+                            if (!isMpActive) viewModel.setMatchPaused(false)
+                            navController.popBackStack()
+                        },
+                        onRestart = {
+                            viewModel.restartMatch()
+                            navController.popBackStack()
+                        },
+                        onSaveAndExit = {
+                            viewModel.saveAndExitMatch()
+                            navController.navigate(HomeRoute) {
+                                popUpTo(HomeRoute) { inclusive = true }
+                            }
+                        },
+                        onExitWithoutSaving = {
+                            viewModel.exitWithoutSavingMatch()
+                            navController.navigate(HomeRoute) {
+                                popUpTo(HomeRoute) { inclusive = true }
+                            }
+                        },
+                    )
+                }
+
+                composable<ResultRoute> {
+                    val mpSummary = if (isMpActive) {
+                        val gameId = lobbyState.gameId
+                        when (gameId) {
+                            GameId.DOTS_AND_BOXES -> {
+                                val st = mpDotsState
+                                val out = mpDotsOutcome
+                                if (st != null && out != null) {
+                                    val wIdx = out.winnerSeats.firstOrNull() ?: 0
+                                    val wSeat = st.seats.getOrNull(wIdx)
+                                    ActiveResultSummary(
+                                        gameId = gameId,
+                                        outcome = out,
+                                        turns = st.turnNumber,
+                                        winnerName = wSeat?.name ?: "Player",
+                                        winnerColorIndex = wSeat?.colorIndex ?: 0,
+                                        winnerSeatIndex = wIdx,
+                                        humanWon = out.winnerSeats.contains(mpOverlay.localSeatIndex),
+                                        primaryStatLabelKey = "boxes",
+                                        primaryStatValue = (st.scores.getOrElse(mpOverlay.localSeatIndex) { 0 }).toString(),
+                                        secondaryStatLabelKey = "turns",
+                                        secondaryStatValue = st.turnNumber.toString(),
+                                        boardLabel = "${st.size}×${st.size}",
+                                    )
+                                } else null
+                            }
+                            GameId.LUDO -> {
+                                val st = mpLudoState
+                                val out = mpLudoOutcome
+                                if (st != null && out != null) {
+                                    val wIdx = out.winnerSeats.firstOrNull() ?: 0
+                                    val wSeat = st.seats.getOrNull(wIdx)
+                                    ActiveResultSummary(
+                                        gameId = gameId,
+                                        outcome = out,
+                                        turns = st.turnNumber,
+                                        winnerName = wSeat?.name ?: "Player",
+                                        winnerColorIndex = wSeat?.colorIndex ?: 0,
+                                        winnerSeatIndex = wIdx,
+                                        humanWon = out.winnerSeats.contains(mpOverlay.localSeatIndex),
+                                        primaryStatLabelKey = "captures",
+                                        primaryStatValue = (st.capturesBySeat.getOrElse(mpOverlay.localSeatIndex) { 0 }).toString(),
+                                        secondaryStatLabelKey = "turns",
+                                        secondaryStatValue = st.turnNumber.toString(),
+                                        verifiedRolls = mpOverlay.verifiedRollsCount,
+                                        totalRolls = mpOverlay.verifiedRollsCount,
+                                    )
+                                } else null
+                            }
+                            GameId.SHOLO_GUTI -> {
+                                val st = mpSholoState
+                                val out = mpSholoOutcome
+                                if (st != null && out != null) {
+                                    val wIdx = out.winnerSeats.firstOrNull() ?: 0
+                                    val wSeat = st.seats.getOrNull(wIdx)
+                                    ActiveResultSummary(
+                                        gameId = gameId,
+                                        outcome = out,
+                                        turns = st.turnNumber,
+                                        winnerName = wSeat?.name ?: "Player",
+                                        winnerColorIndex = wSeat?.colorIndex ?: 0,
+                                        winnerSeatIndex = wIdx,
+                                        humanWon = out.winnerSeats.contains(mpOverlay.localSeatIndex),
+                                        primaryStatLabelKey = "captures",
+                                        primaryStatValue = (st.capturesBySeat.getOrElse(mpOverlay.localSeatIndex) { 0 }).toString(),
+                                        secondaryStatLabelKey = "turns",
+                                        secondaryStatValue = st.turnNumber.toString(),
+                                    )
+                                } else null
+                            }
+                            GameId.CARROM -> {
+                                val st = mpCarromState
+                                val out = mpCarromOutcome
+                                if (st != null && out != null) {
+                                    val wIdx = out.winnerSeats.firstOrNull() ?: 0
+                                    val wSeat = st.seats.getOrNull(wIdx)
+                                    val isPts = st.rules.preset != com.example.games.carrom.CarromPreset.DISC_POOL
+                                    ActiveResultSummary(
+                                        gameId = gameId,
+                                        outcome = out,
+                                        turns = st.turnNumber,
+                                        winnerName = wSeat?.name ?: "Player",
+                                        winnerColorIndex = wSeat?.colorIndex ?: 0,
+                                        winnerSeatIndex = wIdx,
+                                        humanWon = out.winnerSeats.contains(mpOverlay.localSeatIndex),
+                                        primaryStatLabelKey = if (isPts) "points" else "pocketed",
+                                        primaryStatValue = if (isPts) {
+                                            (st.scores.getOrElse(mpOverlay.localSeatIndex) { 0 }).toString()
+                                        } else {
+                                            (st.pocketedCountBySeat.getOrElse(mpOverlay.localSeatIndex) { 0 }).toString()
+                                        },
+                                        secondaryStatLabelKey = "turns",
+                                        secondaryStatValue = st.turnNumber.toString(),
+                                    )
+                                } else null
+                            }
+                            GameId.CHESS -> {
+                                val st = mpChessState
+                                val out = mpChessOutcome
+                                if (st != null && out != null) {
+                                    val wIdx = out.winnerSeats.firstOrNull() ?: 0
+                                    val wSeat = st.seats.getOrNull(wIdx)
+                                    ActiveResultSummary(
+                                        gameId = gameId,
+                                        outcome = out,
+                                        turns = st.fullMoveNumber,
+                                        winnerName = wSeat?.name ?: "Player",
+                                        winnerColorIndex = wSeat?.colorIndex ?: 0,
+                                        winnerSeatIndex = wIdx,
+                                        humanWon = out.winnerSeats.contains(mpOverlay.localSeatIndex),
+                                        primaryStatLabelKey = "moves",
+                                        primaryStatValue = st.fullMoveNumber.toString(),
+                                        secondaryStatLabelKey = "turns",
+                                        secondaryStatValue = st.fullMoveNumber.toString(),
+                                    )
+                                } else null
+                            }
+                            else -> null
+                        }
+                    } else null
+
+                    val rematchLabel = when {
+                        !isMpActive -> null
+                        mpOverlay.isHost && mpOverlay.rematchStatus == RematchStatus.REQUESTED_BY_GUEST ->
+                            stringResource(R.string.mp_accept_rematch)
+                        !mpOverlay.isHost && mpOverlay.rematchStatus == RematchStatus.WAITING_FOR_HOST ->
+                            stringResource(R.string.mp_waiting_for_host)
+                        else -> null
+                    }
+                    val rematchNote = if (isMpActive && mpOverlay.isHost && mpOverlay.rematchStatus == RematchStatus.REQUESTED_BY_GUEST) {
+                        stringResource(R.string.mp_guest_wants_rematch, mpOverlay.rematchRequesterName ?: "Player")
+                    } else null
+
+                    ResultScreen(
+                        summary = if (isMpActive) mpSummary else lastResult,
+                        stats = stats,
+                        profile = profile,
+                        avatarBitmap = avatarBitmap,
+                        isMultiplayer = isMpActive,
+                        fairDiceVerifiedCount = if (isMpActive) mpOverlay.verifiedRollsCount else 0,
+                        fairDiceMismatch = if (isMpActive) mpOverlay.hasIntegrityMismatch else false,
+                        rematchLabelOverride = rematchLabel,
+                        rematchEnabled = !(isMpActive && !mpOverlay.isHost && mpOverlay.rematchStatus == RematchStatus.WAITING_FOR_HOST),
+                        rematchNote = rematchNote,
+                        onRematch = {
+                            if (isMpActive) {
+                                if (mpOverlay.isHost && mpOverlay.rematchStatus == RematchStatus.REQUESTED_BY_GUEST) {
+                                    viewModel.acceptMpRematch()
+                                } else {
+                                    viewModel.requestMpRematch()
+                                }
+                            } else {
+                                val restarted = viewModel.restartMatch() ?: activeGameId ?: GameId.DOTS_AND_BOXES
+                                navController.navigate(routeForGame(restarted)) {
+                                    popUpTo(HomeRoute) { inclusive = false }
+                                }
+                            }
+                        },
+                        onHome = {
+                            if (isMpActive) viewModel.leaveMultiplayerSession() else viewModel.returnHomeFromResult()
+                            navController.navigate(HomeRoute) {
+                                popUpTo(HomeRoute) { inclusive = true }
+                            }
+                        },
+                        onOpenSettings = { openSettings(false) },
+                    )
+                }
+
+                composable<SettingsRoute> {
+                    SettingsScreen(
+                        settings = settings,
+                        profile = profile,
+                        avatarBitmap = avatarBitmap,
+                        profileError = profileError,
+                        isLiveMultiplayer = isLiveMpMatch,
+                        onBack = {
+                            if (autoPausedForSettings) {
+                                viewModel.setMatchPaused(false)
+                                autoPausedForSettings = false
+                            }
+                            navController.popBackStack()
+                        },
+                        onUpdateProfileName = {
+                            viewModel.updateProfileDisplayName(it)
+                            if (isMpActive) viewModel.syncMultiplayerProfile()
+                        },
+                        onPhotoPicked = {
+                            viewModel.setProfilePhoto(it)
+                            if (isMpActive) viewModel.syncMultiplayerProfile()
+                        },
+                        onRemovePhoto = { viewModel.removeProfilePhoto() },
+                        onCycleAvatarStyle = { viewModel.cycleAvatarStyle() },
+                        onClearProfileError = { viewModel.clearProfileError() },
+                        onToggleSound = { viewModel.toggleSound() },
+                        onToggleVibration = { viewModel.toggleVibration() },
+                        onToggleFaceToFace = { viewModel.toggleFaceToFace() },
+                        onToggleMoveHints = { viewModel.toggleMoveHints() },
+                        onToggleColorBlind = { viewModel.toggleColorBlindMarks() },
+                    )
+                }
+            }
+
+            HostDisconnectedDialog(
+                visible = isMpActive && (lobbyState.hostDisconnected || mpOverlay.hostDisconnected),
+                onReturnHome = {
+                    viewModel.leaveMultiplayerSession()
+                    navController.navigate(HomeRoute) {
+                        popUpTo(HomeRoute) { inclusive = true }
+                    }
+                },
+            )
+        }
+    }
+}

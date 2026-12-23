@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="boardnest_bg">#FF0E151C</color>
+    <color name="boardnest_surface">#FF18222C</color>
+    <color name="boardnest_gold">#FFE2BE78</color>
+    <color name="boardnest_icon_bg">#FF0C2621</color>
+</resources>
