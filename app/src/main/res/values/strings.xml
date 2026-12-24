@@ -179,6 +179,37 @@
     <string name="nearby_wifi_off_body">Turn on Wi-Fi to connect phones without internet.</string>
     <string name="nearby_turn_on_wifi">Turn on Wi-Fi</string>
     <string name="nearby_preview_lobby">Preview lobby</string>
+    <string name="nearby_tab_host">Create Room (Host)</string>
+    <string name="nearby_tab_join">Join Room</string>
+    <string name="nearby_host_explainer">Start a room and share the code or QR with friends nearby.</string>
+    <string name="nearby_wifi_tip">Connect both phones to the same Wi-Fi or turn on a hotspot</string>
+    <string name="nearby_preflight_permissions">Permissions</string>
+    <string name="nearby_preflight_wifi">Wi-Fi</string>
+    <string name="nearby_preflight_bluetooth">Bluetooth</string>
+    <string name="nearby_preflight_location">Location</string>
+    <string name="nearby_location_required_note">Required by Android for nearby scanning</string>
+    <string name="nearby_turn_on_location">Turn on Location</string>
+    <string name="nearby_status_ready">Ready</string>
+    <string name="nearby_status_off">Off</string>
+    <string name="nearby_status_missing">Needed</string>
+    <string name="nearby_retry">Retry</string>
+    <string name="nearby_switch_game_to_join">Switch to %1$s to join</string>
+    <string name="nearby_manual_ip_title">Join with IP &amp; Room</string>
+    <string name="nearby_manual_ip_hint">Host IP address</string>
+    <string name="nearby_manual_port_hint">Port</string>
+    <string name="nearby_manual_room_hint">Room code</string>
+    <string name="nearby_manual_connect">Connect</string>
+    <string name="nearby_manual_invalid">Enter a valid IPv4 address, port, and room code.</string>
+    <string name="nearby_import_qr">Import QR photo</string>
+    <string name="nearby_qr_not_found">No room QR code found in that image.</string>
+    <string name="nearby_paired_devices">Paired devices</string>
+    <string name="nearby_paired_empty">No paired phones found. Pair in Bluetooth settings first.</string>
+    <string name="nearby_try_classic_bt">Try Bluetooth direct link</string>
+    <string name="nearby_classic_bt_banner">Nearby timed out. Pair both phones in Bluetooth settings or try a direct link.</string>
+    <string name="nearby_copy">Copy</string>
+    <string name="nearby_copied">Copied</string>
+    <string name="nearby_join_qr_title">Scan or copy to join</string>
+    <string name="nearby_local_address_label">IP %1$s · Port %2$d</string>
 
     <!-- Lobby -->
     <string name="lobby_role_host">Host</string>
@@ -213,6 +244,19 @@
     <string name="mp_waiting_for_host">Waiting for host</string>
     <string name="mp_accept_rematch">Accept rematch</string>
     <string name="mp_guest_wants_rematch">%1$s wants a rematch</string>
+    <string name="result_leaderboard_title">Standings</string>
+    <string name="result_rank_1">1st</string>
+    <string name="result_rank_2">2nd</string>
+    <string name="result_rank_3">3rd</string>
+    <string name="result_rank_4">4th</string>
+    <string name="result_winner_badge">Winner</string>
+    <string name="result_draw_badge">Draw</string>
+    <string name="result_boxes_score">%1$d boxes</string>
+    <string name="result_captures_score">%1$d captures</string>
+    <string name="result_home_score">%1$d home</string>
+    <string name="result_points_score">%1$d pts</string>
+    <string name="result_pocketed_score">%1$d pocketed</string>
+    <string name="result_moves_score">%1$d moves</string>
 
     <!-- About & Developer Credit -->
     <string name="about_section_title">About</string>

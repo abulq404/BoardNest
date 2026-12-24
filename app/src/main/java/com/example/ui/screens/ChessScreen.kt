@@ -2,6 +2,13 @@ package com.example.ui.screens
 
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -25,7 +32,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -33,10 +39,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -71,6 +79,7 @@ import com.example.games.chess.ChessState
 import com.example.ui.components.PlayerAvatar
 import com.example.ui.components.SettingsGearButton
 import com.example.ui.components.TurnToastPill
+import com.example.ui.components.rememberReducedMotion
 import com.example.ui.theme.BnBackground
 import com.example.ui.theme.BnBorder
 import com.example.ui.theme.BnGold
@@ -141,6 +150,67 @@ fun ChessScreen(
 
     val checkKingSquare = remember(state.board, state.sideToMove, state.inCheck) {
         if (state.inCheck) ChessRulesHelper.findKing(state.board, state.sideToMove) else -1
+    }
+
+    val reducedMotion = rememberReducedMotion()
+    val checkPulse = if (checkKingSquare >= 0 && !reducedMotion) {
+        val transition = rememberInfiniteTransition(label = "chess_check_pulse")
+        transition.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 0.90f,
+            animationSpec = infiniteRepeatable(tween(760), RepeatMode.Reverse),
+            label = "check_pulse_alpha",
+        ).value
+    } else 0.72f
+
+    // Smooth piece glide tracking (last move + castling rook + captured piece shrink-fade)
+    var prevBoard by remember { mutableStateOf(state.board) }
+    var animCapturedPiece by remember { mutableStateOf<com.example.games.chess.ChessPiece?>(null) }
+    var animCapturedSq by remember { mutableStateOf(-1) }
+    var animRookFrom by remember { mutableStateOf(-1) }
+    var animRookTo by remember { mutableStateOf(-1) }
+    val moveKey = "${state.fullMoveNumber}_${state.lastFrom}_${state.lastTo}_${state.sideToMove}"
+    val glideAnim = remember(moveKey) { Animatable(if (reducedMotion) 1f else 0f) }
+
+    LaunchedEffect(moveKey, reducedMotion) {
+        val from = state.lastFrom
+        val to = state.lastTo
+        if (!reducedMotion && from != null && to != null && from != to) {
+            val captured = prevBoard.getOrNull(to)
+            val movedPiece = state.board.getOrNull(to)
+            animCapturedPiece = if (captured != null && captured.color != movedPiece?.color) captured else null
+            animCapturedSq = if (animCapturedPiece != null) to else -1
+            // Detect castling (King moved 2 files horizontally on same rank)
+            if (movedPiece?.type == ChessPieceType.KING &&
+                ChessSquares.rank(from) == ChessSquares.rank(to) &&
+                kotlin.math.abs(ChessSquares.file(to) - ChessSquares.file(from)) == 2
+            ) {
+                val r = ChessSquares.rank(from)
+                if (ChessSquares.file(to) == 6) {
+                    animRookFrom = ChessSquares.index(r, 7)
+                    animRookTo = ChessSquares.index(r, 5)
+                } else {
+                    animRookFrom = ChessSquares.index(r, 0)
+                    animRookTo = ChessSquares.index(r, 3)
+                }
+            } else {
+                animRookFrom = -1
+                animRookTo = -1
+            }
+            glideAnim.snapTo(0f)
+            glideAnim.animateTo(1f, animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing))
+            animCapturedPiece = null
+            animCapturedSq = -1
+            animRookFrom = -1
+            animRookTo = -1
+        } else {
+            glideAnim.snapTo(1f)
+            animCapturedPiece = null
+            animCapturedSq = -1
+            animRookFrom = -1
+            animRookTo = -1
+        }
+        prevBoard = state.board
     }
 
     Column(
@@ -355,9 +425,15 @@ fun ChessScreen(
                     }
                     if (sq == checkKingSquare) {
                         drawRect(
-                            color = SeatCoral.copy(alpha = 0.45f),
+                            color = SeatCoral.copy(alpha = 0.28f + checkPulse * 0.28f),
                             topLeft = Offset(left, top),
                             size = Size(sqSize, sqSize),
+                        )
+                        drawCircle(
+                            color = SeatCoral.copy(alpha = checkPulse),
+                            radius = sqSize * (0.40f + checkPulse * 0.08f),
+                            center = Offset(left + sqSize / 2f, top + sqSize / 2f),
+                            style = Stroke(width = sqSize * 0.075f),
                         )
                     }
                 }
@@ -426,15 +502,41 @@ fun ChessScreen(
                     }
                 }
 
-                // 3. Stationary vector Staunton pieces
+                // 3. Stationary & gliding vector Staunton pieces
+                val glideT = glideAnim.value
+                val isGliding = glideT < 0.999f && state.lastFrom != null && state.lastTo != null
+                if (isGliding && animCapturedPiece != null && animCapturedSq >= 0) {
+                    val (cx, cy) = metrics.squareCenter(animCapturedSq)
+                    val shrink = (1f - glideT).coerceIn(0f, 1f)
+                    if (shrink > 0.08f) {
+                        drawChessPieceVector(
+                            type = animCapturedPiece!!.type,
+                            color = animCapturedPiece!!.color,
+                            center = Offset(cx, cy),
+                            sizePx = sqSize * 0.88f * shrink,
+                            drawShadow = false,
+                        )
+                    }
+                }
                 for (sq in 0 until 64) {
                     if (sq == dragFromSquare) continue
                     val p = state.board[sq] ?: continue
-                    val (cx, cy) = metrics.squareCenter(sq)
+                    val (endX, endY) = metrics.squareCenter(sq)
+                    val drawCenter = when {
+                        isGliding && sq == state.lastTo && state.lastFrom != null -> {
+                            val (sx, sy) = metrics.squareCenter(state.lastFrom)
+                            Offset(sx + (endX - sx) * glideT, sy + (endY - sy) * glideT)
+                        }
+                        isGliding && sq == animRookTo && animRookFrom >= 0 -> {
+                            val (sx, sy) = metrics.squareCenter(animRookFrom)
+                            Offset(sx + (endX - sx) * glideT, sy + (endY - sy) * glideT)
+                        }
+                        else -> Offset(endX, endY)
+                    }
                     drawChessPieceVector(
                         type = p.type,
                         color = p.color,
-                        center = Offset(cx, cy),
+                        center = drawCenter,
                         sizePx = sqSize * 0.88f,
                     )
                 }
@@ -474,18 +576,24 @@ fun ChessScreen(
         )
     }
 
-    // Pawn Promotion Picker Modal (custom vector icons, zero Unicode!)
+    // Sleek centered dark-navy & muted-gold glass-style promotion modal (vector Q/R/B/N)
     if (pendingPromo != null) {
-        AlertDialog(
-            onDismissRequest = onDismissPromotion,
-            containerColor = BnSurface,
-            title = {
+        Dialog(onDismissRequest = onDismissPromotion) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Color(0xE616202B))
+                    .border(1.dp, BnGold.copy(alpha = 0.45f), RoundedCornerShape(22.dp))
+                    .padding(horizontal = 20.dp, vertical = 18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
                 Text(
                     text = stringResource(R.string.chess_promote_title),
-                    color = BnTextPrimary,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = BnGold,
                 )
-            },
-            text = {
+                Spacer(modifier = Modifier.height(14.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceEvenly,
@@ -497,15 +605,15 @@ fun ChessScreen(
                         ChessPieceType.KNIGHT,
                     ).forEach { pType ->
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = BnBackground,
-                            border = BorderStroke(1.dp, BnGold.copy(alpha = 0.55f)),
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color(0xFF0E151C).copy(alpha = 0.85f),
+                            border = BorderStroke(1.dp, BnGold.copy(alpha = 0.50f)),
                             modifier = Modifier
-                                .size(60.dp)
+                                .size(62.dp)
                                 .clickable { onSelectPromotion(pType) }
                                 .testTag("promote_${pType.name.lowercase()}"),
                         ) {
-                            Canvas(modifier = Modifier.fillMaxSize().padding(6.dp)) {
+                            Canvas(modifier = Modifier.fillMaxSize().padding(7.dp)) {
                                 drawChessPieceVector(
                                     type = pType,
                                     color = state.sideToMove,
@@ -517,13 +625,12 @@ fun ChessScreen(
                         }
                     }
                 }
-            },
-            confirmButton = {
+                Spacer(modifier = Modifier.height(10.dp))
                 TextButton(onClick = onDismissPromotion) {
                     Text(stringResource(R.string.cancel), color = BnTextSecondary)
                 }
-            },
-        )
+            }
+        }
     }
 }
 

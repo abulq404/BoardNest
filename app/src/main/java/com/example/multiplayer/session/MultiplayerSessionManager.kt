@@ -63,7 +63,14 @@ import com.example.multiplayer.protocol.StartGamePayload
 import com.example.multiplayer.protocol.StateSnapshotPayload
 import com.example.multiplayer.protocol.TransportType
 import com.example.multiplayer.protocol.WelcomePayload
+import com.example.multiplayer.transport.BluetoothRfcommTransport
+import com.example.multiplayer.transport.CompositeWifiTransport
 import com.example.multiplayer.transport.DiscoveredRoom
+import com.example.multiplayer.transport.ErrorAction
+import com.example.multiplayer.transport.JoinLinkParser
+import com.example.multiplayer.transport.LocalLanTransport
+import com.example.multiplayer.transport.PairedBluetoothDeviceInfo
+import com.example.multiplayer.transport.RoomDeduplicator
 import com.example.multiplayer.transport.TransportEvent
 import com.example.multiplayer.transport.TransportLayer
 import kotlinx.coroutines.CoroutineScope
@@ -185,7 +192,9 @@ class MultiplayerSessionManager(
         gameId: GameId,
         mode: MatchMode,
         profile: PeerProfileDto,
-        usingLocalWifiFallback: Boolean = false
+        usingLocalWifiFallback: Boolean = false,
+        usingClassicBluetoothFallback: Boolean = false,
+        initialTab: NearbyTab = NearbyTab.JOIN
     ) {
         detachTransport()
         transport = newTransport
@@ -198,8 +207,10 @@ class MultiplayerSessionManager(
             gameId = gameId,
             matchMode = mode,
             transportType = newTransport.transportType,
+            selectedTab = initialTab,
             phase = NearbyPhase.IDLE,
             usingLocalWifiFallback = usingLocalWifiFallback,
+            usingClassicBluetoothFallback = usingClassicBluetoothFallback,
             playServicesAvailable = newTransport.isAvailable
         )
         transportJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -207,6 +218,17 @@ class MultiplayerSessionManager(
                 handleTransportEvent(event)
             }
         }
+    }
+
+    fun setNearbyTab(tab: NearbyTab) {
+        _nearbyState.update { it.copy(selectedTab = tab, errorMessage = null, errorAction = ErrorAction.NONE) }
+        if (tab == NearbyTab.HOST) {
+            stopScanning()
+        }
+    }
+
+    fun updatePairedDevices(devices: List<PairedBluetoothDeviceInfo>) {
+        _nearbyState.update { it.copy(pairedDevices = devices) }
     }
 
     fun updateLocalProfile(profile: PeerProfileDto) {
@@ -241,19 +263,27 @@ class MultiplayerSessionManager(
         stopScanTimeout()
         _nearbyState.update {
             it.copy(
+                selectedTab = NearbyTab.JOIN,
                 phase = NearbyPhase.SCANNING,
                 rooms = emptyList(),
                 errorMessage = null,
-                scanTimedOut = false
+                errorAction = ErrorAction.NONE,
+                scanTimedOut = false,
+                showClassicBtHint = false
             )
         }
         t.startDiscovery(currentGameId.name)
         if (enableBackgroundTimers) {
             scanTimeoutJob = scope.launch {
-                delay(ROOM_SCAN_TIMEOUT_MS)
+                delay(10_000L)
+                val mid = _nearbyState.value
+                if (mid.phase == NearbyPhase.SCANNING && mid.rooms.isEmpty()) {
+                    _nearbyState.update { it.copy(showClassicBtHint = true) }
+                }
+                delay((ROOM_SCAN_TIMEOUT_MS - 10_000L).coerceAtLeast(1_000L))
                 val current = _nearbyState.value
                 if (current.phase == NearbyPhase.SCANNING && current.rooms.isEmpty()) {
-                    _nearbyState.update { it.copy(phase = NearbyPhase.EMPTY_SCAN, scanTimedOut = true) }
+                    _nearbyState.update { it.copy(phase = NearbyPhase.EMPTY_SCAN, scanTimedOut = true, showClassicBtHint = true) }
                 }
             }
         }
@@ -331,11 +361,79 @@ class MultiplayerSessionManager(
             hostAvatarStyle = localProfile.avatarStyleIndex,
             hostColorIndex = localProfile.preferredColorIndex
         )
+        refreshHostShareInfoAsync()
         startHeartbeatLoop()
         _events.tryEmit(SessionEvent.OpenLobby)
     }
 
+    private fun refreshHostShareInfoAsync() {
+        if (!enableBackgroundTimers) return
+        scope.launch {
+            repeat(6) {
+                val info = when (val t = transport) {
+                    is CompositeWifiTransport -> t.currentHostEndpointInfo()
+                    is LocalLanTransport -> t.currentHostEndpointInfo()
+                    else -> null
+                }
+                if (info != null) {
+                    val (ip, port) = info
+                    val uri = JoinLinkParser.build(ip, port, roomCode, currentGameId.name)
+                    _lobbyState.update {
+                        it.copy(hostIp = ip, hostPort = port, joinDeepLinkUri = uri)
+                    }
+                    return@launch
+                }
+                delay(250L)
+            }
+        }
+    }
+
+    fun connectDirectLan(ip: String, port: Int, targetRoomCode: String, targetGameId: String) {
+        val cleanIp = ip.trim()
+        if (!JoinLinkParser.isValidIpv4(cleanIp) || port !in 1..65535) {
+            _nearbyState.update {
+                it.copy(
+                    phase = NearbyPhase.ERROR,
+                    errorMessage = "Enter a valid IPv4 address, port, and room code.",
+                    errorAction = ErrorAction.NONE
+                )
+            }
+            return
+        }
+        stopScanning()
+        val fakeRoom = DiscoveredRoom(
+            endpointId = "$cleanIp:$port",
+            roomId = "room_${targetRoomCode.uppercase()}",
+            roomCode = targetRoomCode.uppercase(),
+            hostName = "Host",
+            gameId = targetGameId.uppercase(),
+            transportType = TransportType.LOCAL_LAN,
+            hostIp = cleanIp,
+            hostPort = port
+        )
+        isHost = false
+        matchActive = false
+        roomId = fakeRoom.roomId
+        roomCode = fakeRoom.roomCode
+        hostEndpointId = fakeRoom.endpointId
+        _nearbyState.update {
+            it.copy(
+                selectedTab = NearbyTab.JOIN,
+                phase = NearbyPhase.CONNECTING,
+                connectingRoom = fakeRoom,
+                errorMessage = null,
+                errorAction = ErrorAction.NONE
+            )
+        }
+        when (val t = transport) {
+            is CompositeWifiTransport -> t.connectDirectLan(cleanIp, port, fakeRoom.roomCode, fakeRoom.gameId)
+            is LocalLanTransport -> t.connectDirect(cleanIp, port, fakeRoom.roomCode, fakeRoom.gameId)
+            else -> t?.connectToRoom(fakeRoom, localProfile.displayName)
+        }
+    }
+
     fun joinRoom(room: DiscoveredRoom) {
+        if (room.isWrongGame) return
         val t = transport ?: return
         stopScanning()
         isHost = false
@@ -347,10 +445,43 @@ class MultiplayerSessionManager(
             it.copy(
                 phase = NearbyPhase.CONNECTING,
                 connectingRoom = room,
-                errorMessage = null
+                errorMessage = null,
+                errorAction = ErrorAction.NONE
             )
         }
         t.connectToRoom(room, localProfile.displayName)
+    }
+
+    fun connectPairedBluetoothDevice(device: PairedBluetoothDeviceInfo) {
+        val room = DiscoveredRoom(
+            endpointId = "bt:${device.address}",
+            roomId = "bt_${device.address.takeLast(5).replace(":", "")}",
+            roomCode = device.address.takeLast(5).replace(":", "").uppercase(),
+            hostName = device.name.take(16),
+            gameId = currentGameId.name,
+            transportType = TransportType.BLUETOOTH_P2P,
+            pairedDeviceAddress = device.address
+        )
+        val t = transport
+        if (t is BluetoothRfcommTransport) {
+            stopScanning()
+            isHost = false
+            matchActive = false
+            roomId = room.roomId
+            roomCode = room.roomCode
+            hostEndpointId = room.endpointId
+            _nearbyState.update {
+                it.copy(
+                    phase = NearbyPhase.CONNECTING,
+                    connectingRoom = room,
+                    errorMessage = null,
+                    errorAction = ErrorAction.NONE
+                )
+            }
+            t.connectToPairedDevice(device.address, device.name)
+        } else {
+            joinRoom(room)
+        }
     }
 
     fun cancelConnecting() {
@@ -791,11 +922,12 @@ class MultiplayerSessionManager(
             is TransportEvent.RoomFound -> {
                 stopScanTimeout()
                 _nearbyState.update { state ->
-                    val updated = (state.rooms.filterNot { it.endpointId == event.room.endpointId } + event.room)
+                    val merged = RoomDeduplicator.merge(state.rooms, event.room)
                     state.copy(
                         phase = if (state.phase == NearbyPhase.EMPTY_SCAN) NearbyPhase.SCANNING else state.phase,
-                        rooms = updated,
-                        scanTimedOut = false
+                        rooms = merged,
+                        scanTimedOut = false,
+                        showClassicBtHint = false
                     )
                 }
             }
@@ -835,8 +967,11 @@ class MultiplayerSessionManager(
             is TransportEvent.Error -> {
                 _nearbyState.update {
                     it.copy(
-                        phase = if (it.phase == NearbyPhase.CONNECTING) NearbyPhase.ERROR else it.phase,
+                        phase = if (it.phase == NearbyPhase.CONNECTING || it.phase == NearbyPhase.SCANNING || it.phase == NearbyPhase.HOSTING) {
+                            NearbyPhase.ERROR
+                        } else it.phase,
                         errorMessage = event.message,
+                        errorAction = event.action,
                         connectingRoom = null
                     )
                 }
@@ -846,7 +981,7 @@ class MultiplayerSessionManager(
                 _nearbyState.update {
                     it.copy(
                         noticeMessage = event.message,
-                        usingLocalWifiFallback = event.message.contains("local Wi-Fi", ignoreCase = true)
+                        usingLocalWifiFallback = it.usingLocalWifiFallback || event.message.contains("local Wi-Fi", ignoreCase = true)
                     )
                 }
             }

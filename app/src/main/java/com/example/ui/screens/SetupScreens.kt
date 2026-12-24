@@ -4,6 +4,8 @@ import android.app.Activity
 import android.graphics.Bitmap
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -68,7 +70,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -87,6 +91,7 @@ import com.example.data.AppSettings
 import com.example.data.PlayerProfile
 import com.example.games.ludo.LudoState
 import com.example.ui.SetupUiState
+import com.example.ui.components.BnCardGradient
 import com.example.ui.components.BoardNestLogo
 import com.example.ui.components.BoardNestOptionCard
 import com.example.ui.components.GameArtworkIcon
@@ -95,6 +100,9 @@ import com.example.ui.components.OptionIconTile
 import com.example.ui.components.PlayerAvatar
 import com.example.ui.components.ScreenHeader
 import com.example.ui.components.SettingsGearButton
+import com.example.ui.components.cardTopHighlight
+import com.example.ui.components.pressScale
+import com.example.ui.components.rememberReducedMotion
 import com.example.ui.theme.BnBackground
 import com.example.ui.theme.BnBorder
 import com.example.ui.theme.BnGold
@@ -213,9 +221,12 @@ fun HomeScreen(
                 .widthIn(max = 520.dp)
                 .verticalScroll(rememberScrollState()),
         ) {
-            // Top header: Left BoardNest title, Right dark monochrome Settings gear (48dp touch target, 44dp visual circle).
+            // Top header: compact 29dp BoardNestLogo left of wordmark, dark monochrome Settings gear right.
             ScreenHeader(
                 title = stringResource(R.string.app_name),
+                leading = {
+                    BoardNestLogo(size = 29.dp)
+                },
                 trailing = {
                     SettingsGearButton(
                         onClick = onOpenSettings,
@@ -309,14 +320,31 @@ fun HomeScreen(
                 GameId.CHESS,
             )
             val cardShape = RoundedCornerShape(16.dp)
-            gameOrder.forEach { gameId ->
+            val reducedMotion = rememberReducedMotion()
+            val slidePx = with(LocalDensity.current) { 10.dp.toPx() }
+            gameOrder.forEachIndexed { index, gameId ->
                 val cardInteraction = remember(gameId) { MutableInteractionSource() }
+                val progress = remember(gameId) { Animatable(if (reducedMotion) 1f else 0f) }
+                LaunchedEffect(gameId, reducedMotion) {
+                    if (reducedMotion) {
+                        progress.snapTo(1f)
+                    } else {
+                        delay(index * 40L)
+                        progress.animateTo(1f, animationSpec = tween(durationMillis = 220))
+                    }
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 68.dp)
+                        .graphicsLayer {
+                            alpha = progress.value
+                            translationY = (1f - progress.value) * slidePx
+                        }
+                        .pressScale(cardInteraction, reducedMotion)
                         .clip(cardShape)
-                        .background(BnSurface)
+                        .background(BnCardGradient)
+                        .cardTopHighlight(16.dp)
                         .border(1.dp, BnBorder, cardShape)
                         .clickable(
                             enabled = true,

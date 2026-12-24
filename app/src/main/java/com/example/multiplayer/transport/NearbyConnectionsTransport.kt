@@ -19,15 +19,20 @@ import com.google.android.gms.nearby.connection.Payload
 import com.google.android.gms.nearby.connection.PayloadCallback
 import com.google.android.gms.nearby.connection.PayloadTransferUpdate
 import com.google.android.gms.nearby.connection.Strategy
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Offline transport powered by Google Play Services Nearby Connections.
- * Uses P2P_STAR for Same Wi-Fi (2-4 devices) and P2P_POINT_TO_POINT for Bluetooth (2 devices).
- * Enforces the 64 KB BYTES payload limit and stops advertising/discovery when match starts.
+ * Hardened offline transport powered by Google Play Services Nearby Connections.
+ * Uses mutex-serialized lifecycle resets, canonical ASCII "BN|<GAME>|<ROOM>|<NAME>" endpoint names,
+ * wrong-game visibility, auto-accept handshake, and full ConnectionsStatusCodes error mapping.
  */
 class NearbyConnectionsTransport(
     context: Context,
@@ -36,6 +41,8 @@ class NearbyConnectionsTransport(
 
     private val appContext = context.applicationContext
     private val client by lazy { Nearby.getConnectionsClient(appContext) }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val lifecycle = TransportLifecycleCoordinator(clearDelayMs = 200L)
 
     private val _events = MutableSharedFlow<TransportEvent>(extraBufferCapacity = 128)
     override val events: Flow<TransportEvent> = _events.asSharedFlow()
@@ -77,24 +84,26 @@ class NearbyConnectionsTransport(
         override fun onConnectionInitiated(endpointId: String, info: ConnectionInfo) {
             discoveredNames[endpointId] = info.endpointName
             _events.tryEmit(TransportEvent.ConnectionRequested(endpointId, info.endpointName))
-            // Auto-accept encrypted offline connection; game-layer HELLO/WELCOME performs room/version gating.
+            // Auto-accept encrypted offline link; HELLO/WELCOME performs room/version gating.
             acceptConnection(endpointId)
         }
 
         override fun onConnectionResult(endpointId: String, result: ConnectionResolution) {
             if (pendingEndpointId == endpointId) pendingEndpointId = null
-            when (result.status.statusCode) {
-                ConnectionsStatusCodes.STATUS_OK -> {
-                    val name = discoveredNames[endpointId] ?: "Player"
-                    connectedPeers[endpointId] = name
-                    _events.tryEmit(TransportEvent.PeerConnected(endpointId, name))
-                }
-                ConnectionsStatusCodes.STATUS_CONNECTION_REJECTED -> {
-                    _events.tryEmit(TransportEvent.Error("Connection declined"))
-                }
-                else -> {
-                    _events.tryEmit(TransportEvent.Error("Could not connect to room"))
-                }
+            val code = result.status.statusCode
+            if (code == ConnectionsStatusCodes.STATUS_OK) {
+                val name = discoveredNames[endpointId] ?: "Player"
+                connectedPeers[endpointId] = name
+                _events.tryEmit(TransportEvent.PeerConnected(endpointId, name))
+            } else {
+                val guidance = NearbyErrorMapper.map(code, isHosting = false)
+                _events.tryEmit(
+                    TransportEvent.Error(
+                        message = guidance.message,
+                        recoverable = true,
+                        action = guidance.suggestedAction
+                    )
+                )
             }
         }
 
@@ -106,14 +115,14 @@ class NearbyConnectionsTransport(
 
     private val endpointDiscoveryCallback = object : EndpointDiscoveryCallback() {
         override fun onEndpointFound(endpointId: String, info: DiscoveredEndpointInfo) {
-            val room = TransportLayer.decodeAdvertisedName(
+            val room = DiscoveryCodec.decodeEndpointName(
                 endpointId = endpointId,
                 rawName = info.endpointName,
-                transportType = transportType
+                transportType = transportType,
+                expectedGameId = discoveryGameId
             ) ?: return
-            val filterGame = discoveryGameId
-            if (filterGame != null && room.gameId != filterGame) return
             discoveredNames[endpointId] = room.hostName
+            // Emit ALL BoardNest rooms (including wrong-game rooms flagged isWrongGame = true)
             _events.tryEmit(TransportEvent.RoomFound(room))
         }
 
@@ -133,99 +142,143 @@ class NearbyConnectionsTransport(
         hostColorIndex: Int
     ) {
         if (!isAvailable) {
-            _events.tryEmit(TransportEvent.Error("Nearby service unavailable", recoverable = false))
+            val g = NearbyErrorMapper.map(NearbyErrorMapper.STATUS_API_NOT_CONNECTED, isHosting = true)
+            _events.tryEmit(TransportEvent.Error(g.message, recoverable = false, action = g.suggestedAction))
             return
         }
-        val advertisedName = TransportLayer.encodeAdvertisedName(
-            roomCode = roomCode,
+        val advertisedName = DiscoveryCodec.encodeEndpointName(
             gameId = gameId,
-            hostName = hostName,
-            maxPlayers = maxPlayers,
-            avatarStyle = hostAvatarStyle,
-            colorIndex = hostColorIndex
+            roomCode = roomCode,
+            hostName = hostName
         )
         val options = AdvertisingOptions.Builder()
             .setStrategy(strategy)
             .build()
-        client.startAdvertising(
-            advertisedName,
-            NEARBY_SERVICE_ID,
-            connectionLifecycleCallback,
-            options
-        ).addOnFailureListener {
-            _events.tryEmit(TransportEvent.Error("Unable to host nearby room"))
+
+        scope.launch {
+            lifecycle.restartAdvertising(
+                stopAction = {
+                    runCatching { client.stopAdvertising() }
+                    runCatching { client.stopDiscovery() }
+                },
+                startAction = {
+                    client.startAdvertising(
+                        advertisedName,
+                        NEARBY_SERVICE_ID,
+                        connectionLifecycleCallback,
+                        options
+                    ).addOnFailureListener { ex ->
+                        val code = NearbyErrorMapper.extractStatusCode(ex)
+                        val guidance = NearbyErrorMapper.map(code, isHosting = true)
+                        _events.tryEmit(
+                            TransportEvent.Error(
+                                message = guidance.message,
+                                recoverable = true,
+                                action = guidance.suggestedAction
+                            )
+                        )
+                    }
+                }
+            )
         }
     }
 
     override fun stopAdvertising() {
-        try {
-            client.stopAdvertising()
-        } catch (_: Throwable) {
-            // Safe teardown
+        scope.launch {
+            lifecycle.markAdvertisingStopped()
+            runCatching { client.stopAdvertising() }
         }
     }
 
     override fun startDiscovery(gameId: String) {
         if (!isAvailable) {
-            _events.tryEmit(TransportEvent.Error("Nearby service unavailable", recoverable = false))
+            val g = NearbyErrorMapper.map(NearbyErrorMapper.STATUS_API_NOT_CONNECTED, isHosting = false)
+            _events.tryEmit(TransportEvent.Error(g.message, recoverable = false, action = g.suggestedAction))
             return
         }
         discoveryGameId = gameId
         val options = DiscoveryOptions.Builder()
             .setStrategy(strategy)
             .build()
-        client.startDiscovery(
-            NEARBY_SERVICE_ID,
-            endpointDiscoveryCallback,
-            options
-        ).addOnFailureListener {
-            _events.tryEmit(TransportEvent.Error("Unable to scan for nearby rooms"))
+
+        scope.launch {
+            lifecycle.restartDiscovery(
+                stopAction = {
+                    runCatching { client.stopAdvertising() }
+                    runCatching { client.stopDiscovery() }
+                },
+                startAction = {
+                    client.startDiscovery(
+                        NEARBY_SERVICE_ID,
+                        endpointDiscoveryCallback,
+                        options
+                    ).addOnFailureListener { ex ->
+                        val code = NearbyErrorMapper.extractStatusCode(ex)
+                        val guidance = NearbyErrorMapper.map(code, isHosting = false)
+                        _events.tryEmit(
+                            TransportEvent.Error(
+                                message = guidance.message,
+                                recoverable = true,
+                                action = guidance.suggestedAction
+                            )
+                        )
+                    }
+                }
+            )
         }
     }
 
     override fun stopDiscovery() {
         discoveryGameId = null
-        try {
-            client.stopDiscovery()
-        } catch (_: Throwable) {
-            // Safe teardown
+        scope.launch {
+            lifecycle.markDiscoveryStopped()
+            runCatching { client.stopDiscovery() }
         }
     }
 
     override fun connectToRoom(room: DiscoveredRoom, localDisplayName: String) {
         pendingEndpointId = room.endpointId
+        val safeName = DiscoveryCodec.sanitizeAscii(localDisplayName, 16).ifBlank { "Player" }
         client.requestConnection(
-            localDisplayName.take(16).ifBlank { "Player" },
+            safeName,
             room.endpointId,
             connectionLifecycleCallback
-        ).addOnFailureListener {
+        ).addOnFailureListener { ex ->
             pendingEndpointId = null
-            _events.tryEmit(TransportEvent.Error("Could not reach ${room.hostName}"))
+            val code = NearbyErrorMapper.extractStatusCode(ex)
+            val guidance = NearbyErrorMapper.map(code, isHosting = false)
+            _events.tryEmit(
+                TransportEvent.Error(
+                    message = guidance.message,
+                    recoverable = true,
+                    action = guidance.suggestedAction
+                )
+            )
         }
     }
 
     override fun cancelPendingConnection(endpointId: String?) {
         val target = endpointId ?: pendingEndpointId ?: return
         pendingEndpointId = null
-        try {
-            client.disconnectFromEndpoint(target)
-        } catch (_: Throwable) {
-            // Safe teardown
-        }
+        runCatching { client.disconnectFromEndpoint(target) }
     }
 
     override fun acceptConnection(endpointId: String) {
-        client.acceptConnection(endpointId, payloadCallback).addOnFailureListener {
-            _events.tryEmit(TransportEvent.Error("Connection handshake failed"))
+        client.acceptConnection(endpointId, payloadCallback).addOnFailureListener { ex ->
+            val code = NearbyErrorMapper.extractStatusCode(ex)
+            val guidance = NearbyErrorMapper.map(code, isHosting = false)
+            _events.tryEmit(
+                TransportEvent.Error(
+                    message = guidance.message,
+                    recoverable = true,
+                    action = guidance.suggestedAction
+                )
+            )
         }
     }
 
     override fun rejectConnection(endpointId: String) {
-        try {
-            client.rejectConnection(endpointId)
-        } catch (_: Throwable) {
-            // Safe teardown
-        }
+        runCatching { client.rejectConnection(endpointId) }
     }
 
     override fun sendBytes(endpointId: String, bytes: ByteArray): Boolean {
@@ -242,20 +295,12 @@ class NearbyConnectionsTransport(
         if (bytes.size > MAX_PAYLOAD_BYTES) return
         val targets = connectedPeers.keys.toList()
         if (targets.isEmpty()) return
-        try {
-            client.sendPayload(targets, Payload.fromBytes(bytes))
-        } catch (_: Throwable) {
-            // Individual disconnect handled by lifecycle callbacks
-        }
+        runCatching { client.sendPayload(targets, Payload.fromBytes(bytes)) }
     }
 
     override fun disconnectPeer(endpointId: String) {
         connectedPeers.remove(endpointId)
-        try {
-            client.disconnectFromEndpoint(endpointId)
-        } catch (_: Throwable) {
-            // Safe teardown
-        }
+        runCatching { client.disconnectFromEndpoint(endpointId) }
     }
 
     override fun stopAll() {
@@ -263,12 +308,11 @@ class NearbyConnectionsTransport(
         pendingEndpointId = null
         connectedPeers.clear()
         discoveredNames.clear()
-        try {
+        runCatching {
             client.stopAdvertising()
             client.stopDiscovery()
             client.stopAllEndpoints()
-        } catch (_: Throwable) {
-            // Safe teardown
         }
+        scope.cancel()
     }
 }

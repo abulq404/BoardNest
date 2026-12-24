@@ -4,6 +4,10 @@ import android.app.Activity
 import android.graphics.Bitmap
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.keyframes
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
@@ -34,6 +38,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -76,6 +81,7 @@ import com.example.games.dots.HitTestResult
 import com.example.ui.components.CountdownAvatarRing
 import com.example.ui.components.SettingsGearButton
 import com.example.ui.components.TurnToastPill
+import com.example.ui.components.rememberReducedMotion
 import com.example.ui.theme.BnBackground
 import com.example.ui.theme.BnBorder
 import com.example.ui.theme.BnSurface
@@ -143,6 +149,19 @@ fun DotsAndBoxesScreen(
         !session.isAiThinking &&
         session.outcome == null
     val textMeasurer = rememberTextMeasurer()
+    val reducedMotion = rememberReducedMotion()
+    val claimKey = remember(state.lastClaimedBoxes, state.turnNumber) {
+        "${state.turnNumber}_${state.lastClaimedBoxes.joinToString(",")}"
+    }
+    val boxPopAnim = remember(claimKey) { Animatable(if (reducedMotion || state.lastClaimedBoxes.isEmpty()) 1f else 0f) }
+    LaunchedEffect(claimKey, reducedMotion) {
+        if (!reducedMotion && state.lastClaimedBoxes.isNotEmpty()) {
+            boxPopAnim.snapTo(0f)
+            boxPopAnim.animateTo(1f, animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing))
+        } else {
+            boxPopAnim.snapTo(1f)
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -381,6 +400,7 @@ fun DotsAndBoxesScreen(
                             showHints = settings.moveHintsEnabled && isHumanTurn,
                             showColorBlindMark = settings.colorBlindMarksEnabled,
                             textMeasurer = textMeasurer,
+                            boxClaimProgress = boxPopAnim.value,
                         )
                     }
                 }
@@ -487,6 +507,7 @@ private fun DrawScope.drawDotsBoard(
     showHints: Boolean,
     showColorBlindMark: Boolean,
     textMeasurer: TextMeasurer,
+    boxClaimProgress: Float,
 ) {
     val cell = metrics.cellSpacing
     val lineStroke = (cell * 0.12f).coerceIn(7f, 15f)
@@ -494,7 +515,11 @@ private fun DrawScope.drawDotsBoard(
     val dotRadius = (cell * 0.105f).coerceIn(6f, 12f)
     val inset = lineStroke * 0.42f
 
-    // 1. Claimed boxes (strict owner color at 22% alpha) & subtle active-player 3-sided hint
+    // 1. Claimed boxes (strict owner color at 22% alpha + pop animation 0.82 -> 1.04 -> 1.0)
+    val popScale = when {
+        boxClaimProgress >= 0.5f -> 1f + (1f - (boxClaimProgress - 0.5f) / 0.5f) * 0.04f
+        else -> 0.82f + (boxClaimProgress / 0.5f) * 0.22f
+    }
     for (br in 0 until state.size) {
         for (bc in 0 until state.size) {
             val topLeft = metrics.dotPoint(br, bc)
@@ -503,10 +528,14 @@ private fun DrawScope.drawDotsBoard(
                 val seat = state.seats[owner]
                 val color = seatColorFor(state, owner)
                 val isRecent = state.boxIndex(br, bc) in state.lastClaimedBoxes
+                val scale = if (isRecent && boxClaimProgress < 0.999f) popScale else 1f
+                val boxSize = cell - inset * 2f
+                val scaledSize = boxSize * scale
+                val offsetDelta = (boxSize - scaledSize) / 2f
                 drawRoundRect(
                     color = color.copy(alpha = if (isRecent) 0.34f else 0.22f),
-                    topLeft = Offset(topLeft.x + inset, topLeft.y + inset),
-                    size = Size(cell - inset * 2f, cell - inset * 2f),
+                    topLeft = Offset(topLeft.x + inset + offsetDelta, topLeft.y + inset + offsetDelta),
+                    size = Size(scaledSize, scaledSize),
                     cornerRadius = CornerRadius(cell * 0.10f, cell * 0.10f),
                 )
                 val mark = if (showColorBlindMark) {
@@ -584,7 +613,7 @@ private fun DrawScope.drawDotsBoard(
         )
     }
 
-    // 4. Claimed horizontal & vertical edges — STRICT owner color
+    // 4. Claimed horizontal & vertical edges — STRICT owner color, matte-enamel rounded stroke
     for (r in 0..state.size) {
         for (c in 0 until state.size) {
             val owner = state.horizontalOwners[state.hIndex(r, c)]
@@ -625,6 +654,35 @@ private fun DrawScope.drawDotsBoard(
             )
         }
     }
+
+    // 6. Floating "+1" badge rising & fading strictly in owning seat color
+    if (boxClaimProgress < 0.99f && state.lastClaimedBoxes.isNotEmpty()) {
+        val floatAlpha = (1f - boxClaimProgress).coerceIn(0f, 1f)
+        val risePx = cell * 0.42f * boxClaimProgress
+        for (boxIdx in state.lastClaimedBoxes) {
+            val br = boxIdx / state.size
+            val bc = boxIdx % state.size
+            val owner = state.boxOwners.getOrNull(boxIdx) ?: continue
+            if (owner < 0) continue
+            val ownerColor = seatColorFor(state, owner)
+            val topLeft = metrics.dotPoint(br, bc)
+            val badgeLayout = textMeasurer.measure(
+                text = "+1",
+                style = TextStyle(
+                    color = ownerColor.copy(alpha = floatAlpha),
+                    fontSize = (cell * 0.24f).coerceIn(12f, 22f).toSp(),
+                    fontWeight = FontWeight.ExtraBold,
+                ),
+            )
+            drawText(
+                textLayoutResult = badgeLayout,
+                topLeft = Offset(
+                    topLeft.x + (cell - badgeLayout.size.width) / 2f,
+                    topLeft.y + cell * 0.16f - risePx,
+                ),
+            )
+        }
+    }
 }
 
 private fun DrawScope.drawClaimedEdge(
@@ -636,29 +694,48 @@ private fun DrawScope.drawClaimedEdge(
 ) {
     val isLast = state.lastEdge == edge
     val ownerColor = seatColorFor(state, owner)
+    val darkerRim = Color(
+        red = (ownerColor.red * 0.58f).coerceIn(0f, 1f),
+        green = (ownerColor.green * 0.58f).coerceIn(0f, 1f),
+        blue = (ownerColor.blue * 0.58f).coerceIn(0f, 1f),
+        alpha = 1f,
+    )
     val (a, b) = metrics.edgeEndpoints(edge)
+    val baseW = if (isLast) lineStroke * 1.18f else lineStroke
+    val isHoriz = edge.orientation == EdgeOrientation.HORIZONTAL
+    val sheenOffset = if (isHoriz) Offset(0f, -baseW * 0.22f) else Offset(-baseW * 0.22f, 0f)
+
     if (isLast) {
         drawLine(
-            color = ownerColor.copy(alpha = 0.30f),
+            color = ownerColor.copy(alpha = 0.28f),
             start = Offset(a.x, a.y),
             end = Offset(b.x, b.y),
             strokeWidth = lineStroke * 2.0f,
             cap = StrokeCap.Round,
         )
-        drawLine(
-            color = ownerColor,
-            start = Offset(a.x, a.y),
-            end = Offset(b.x, b.y),
-            strokeWidth = lineStroke * 1.18f,
-            cap = StrokeCap.Round,
-        )
-    } else {
-        drawLine(
-            color = ownerColor,
-            start = Offset(a.x, a.y),
-            end = Offset(b.x, b.y),
-            strokeWidth = lineStroke,
-            cap = StrokeCap.Round,
-        )
     }
+    // Darker outer matte-enamel border
+    drawLine(
+        color = darkerRim,
+        start = Offset(a.x, a.y),
+        end = Offset(b.x, b.y),
+        strokeWidth = baseW * 1.24f,
+        cap = StrokeCap.Round,
+    )
+    // Saturated seat color core
+    drawLine(
+        color = ownerColor,
+        start = Offset(a.x, a.y),
+        end = Offset(b.x, b.y),
+        strokeWidth = baseW * 0.96f,
+        cap = StrokeCap.Round,
+    )
+    // Subtle top/left specular sheen
+    drawLine(
+        color = Color.White.copy(alpha = 0.22f),
+        start = Offset(a.x + sheenOffset.x, a.y + sheenOffset.y),
+        end = Offset(b.x + sheenOffset.x, b.y + sheenOffset.y),
+        strokeWidth = (baseW * 0.24f).coerceAtLeast(1.5f),
+        cap = StrokeCap.Round,
+    )
 }

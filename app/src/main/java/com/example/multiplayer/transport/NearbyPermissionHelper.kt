@@ -1,10 +1,15 @@
 package com.example.multiplayer.transport
 
 import android.Manifest
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.location.LocationManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
@@ -14,9 +19,14 @@ import com.example.core.engine.MatchMode
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
 
+data class PairedBluetoothDeviceInfo(
+    val name: String,
+    val address: String
+)
+
 /**
- * Android 12–16 compliant runtime permission and radio state helper
- * for Nearby Connections (Same Wi-Fi and Bluetooth). Never requests media/storage permissions.
+ * Android 12–16 compliant runtime permission, radio, and Location/GPS helper
+ * for offline Wi-Fi & Bluetooth multiplayer.
  */
 object NearbyPermissionHelper {
 
@@ -46,6 +56,14 @@ object NearbyPermissionHelper {
         return missingPermissions(context, mode).isEmpty()
     }
 
+    fun hasBluetoothConnectPermission(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+    }
+
     fun isPlayServicesAvailable(context: Context): Boolean = try {
         GoogleApiAvailability.getInstance()
             .isGooglePlayServicesAvailable(context) == ConnectionResult.SUCCESS
@@ -69,6 +87,44 @@ object NearbyPermissionHelper {
         false
     }
 
+    fun isLocationEnabled(context: Context): Boolean = try {
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            lm.isLocationEnabled
+        } else {
+            @Suppress("DEPRECATION")
+            val mode = Settings.Secure.getInt(context.contentResolver, Settings.Secure.LOCATION_MODE, Settings.Secure.LOCATION_MODE_OFF)
+            mode != Settings.Secure.LOCATION_MODE_OFF
+        }
+    } catch (_: Throwable) {
+        true
+    }
+
+    fun isWifiConnected(context: Context): Boolean = try {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+        val active = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(active) ?: return false
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+    } catch (_: Throwable) {
+        false
+    }
+
+    @SuppressLint("MissingPermission")
+    fun getBondedBluetoothDevices(context: Context): List<PairedBluetoothDeviceInfo> {
+        if (!hasBluetoothConnectPermission(context)) return emptyList()
+        return try {
+            val manager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+            val bonded = manager?.adapter?.bondedDevices ?: return emptyList()
+            bonded.mapNotNull { dev ->
+                val addr = dev.address ?: return@mapNotNull null
+                val name = runCatching { dev.name }.getOrNull()?.takeIf { it.isNotBlank() } ?: "Bluetooth device"
+                PairedBluetoothDeviceInfo(name = name, address = addr)
+            }.sortedBy { it.name.lowercase() }
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
     fun openAppSettingsIntent(context: Context): Intent {
         return Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
             data = Uri.fromParts("package", context.packageName, null)
@@ -82,8 +138,26 @@ object NearbyPermissionHelper {
         }
     }
 
+    fun requestEnableBluetoothIntent(): Intent {
+        return Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)
+    }
+
     fun openWifiSettingsIntent(): Intent {
         return Intent(Settings.ACTION_WIFI_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+    }
+
+    fun openWifiPanelIntent(): Intent {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            Intent(Settings.Panel.ACTION_WIFI)
+        } else {
+            openWifiSettingsIntent()
+        }
+    }
+
+    fun openLocationSettingsIntent(): Intent {
+        return Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
     }

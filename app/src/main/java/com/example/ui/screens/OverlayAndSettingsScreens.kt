@@ -5,7 +5,14 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -36,6 +43,7 @@ import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -60,6 +68,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
@@ -68,6 +78,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
@@ -77,6 +88,7 @@ import com.example.core.engine.GameId
 import com.example.data.AppSettings
 import com.example.data.PlayerProfile
 import com.example.data.StatsState
+import com.example.ui.components.BnCardGradient
 import com.example.ui.components.GameArtworkIcon
 import com.example.ui.components.GoldOutlinedButton
 import com.example.ui.components.GoldPrimaryButton
@@ -85,6 +97,9 @@ import com.example.ui.components.PlayerAvatar
 import com.example.ui.components.ScreenHeader
 import com.example.ui.components.SettingsGearButton
 import com.example.ui.components.StatBadgeCard
+import com.example.ui.components.cardTopHighlight
+import com.example.ui.components.rememberReducedMotion
+import kotlin.math.sin
 import com.example.ui.theme.BnBackground
 import com.example.ui.theme.BnBorder
 import com.example.ui.theme.BnGold
@@ -394,6 +409,17 @@ fun PausedScreen(
     }
 }
 
+data class ResultStandingEntry(
+    val seatIndex: Int,
+    val name: String,
+    val colorIndex: Int,
+    val sortScore: Int,
+    val scoreKind: String,
+    val scoreValue: Int,
+    val isWinner: Boolean,
+    val isLocalUser: Boolean,
+)
+
 @Composable
 fun ResultScreen(
     summary: ActiveResultSummary?,
@@ -402,6 +428,7 @@ fun ResultScreen(
     avatarBitmap: Bitmap?,
     onRematch: () -> Unit,
     onHome: () -> Unit,
+    standings: List<ResultStandingEntry> = emptyList(),
     isMultiplayer: Boolean = false,
     fairDiceVerifiedCount: Int = 0,
     fairDiceMismatch: Boolean = false,
@@ -410,11 +437,12 @@ fun ResultScreen(
     rematchNote: String? = null,
     onOpenSettings: () -> Unit = {},
 ) {
+    val reducedMotion = rememberReducedMotion()
     val winnerColor = summary?.let { SeatColors[it.winnerColorIndex.mod(SeatColors.size)] } ?: BnGold
+    val isDraw = summary == null || summary.outcome.isDraw
 
     val title = when {
-        summary == null -> stringResource(R.string.match_draw)
-        summary.outcome.isDraw -> stringResource(R.string.match_draw)
+        isDraw -> stringResource(R.string.match_draw)
         summary.humanWon -> stringResource(R.string.you_won)
         else -> stringResource(R.string.you_lost, summary.winnerName)
     }
@@ -427,134 +455,291 @@ fun ResultScreen(
         else -> stringResource(R.string.stat_boxes)
     }
 
-    Column(
+    val sparkleProgress = if (!reducedMotion && !isDraw) {
+        val transition = rememberInfiniteTransition(label = "result_sparkles")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 3600, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "sparkle_t",
+        ).value
+    } else 0f
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(BnBackground)
-            .padding(horizontal = 24.dp, vertical = 16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+            .background(BnBackground),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 520.dp),
-            horizontalArrangement = Arrangement.End,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            SettingsGearButton(
-                onClick = onOpenSettings,
-                tag = "result_settings_icon_button",
-            )
+        // Subtle golden & soft ivory sparkle celebration behind winner card
+        if (!reducedMotion && !isDraw) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val sparks = 22
+                for (i in 0 until sparks) {
+                    val phase = (sparkleProgress + i * 0.137f) % 1f
+                    val xFrac = ((i * 37 + 19) % 100) / 100f
+                    val yFrac = (phase * 0.78f) + ((i * 11) % 18) / 100f
+                    val alpha = (sin(phase * Math.PI).toFloat() * 0.55f).coerceIn(0f, 0.55f)
+                    val radius = (2.2f + (i % 3) * 1.4f).dp.toPx()
+                    val color = if (i % 3 == 0) Color(0xFFF6F1E3) else BnGold
+                    drawCircle(
+                        color = color.copy(alpha = alpha),
+                        radius = radius,
+                        center = Offset(size.width * xFrac, size.height * yFrac),
+                    )
+                }
+            }
         }
+
         Column(
             modifier = Modifier
-                .weight(1f)
-                .widthIn(max = 420.dp),
+                .fillMaxSize()
+                .padding(horizontal = 24.dp, vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
         ) {
-            if (summary != null) {
-                GameArtworkIcon(gameId = summary.gameId, size = 40.dp)
-                Spacer(modifier = Modifier.height(14.dp))
-            }
-            PlayerAvatar(
-                displayName = summary?.winnerName?.ifBlank { profile.safeDisplayName() } ?: profile.safeDisplayName(),
-                ringColor = winnerColor,
-                avatarBitmap = if (summary?.winnerSeatIndex == 0 && summary.humanWon) avatarBitmap else null,
-                styleIndex = if (summary?.winnerSeatIndex == 0) profile.avatarStyleIndex else (summary?.winnerColorIndex ?: 0),
-                size = 86.dp,
-            )
-            Spacer(modifier = Modifier.height(22.dp))
-            Text(
-                text = title,
-                style = MaterialTheme.typography.displaySmall,
-                color = BnGold,
-                textAlign = TextAlign.Center,
-            )
-            Spacer(modifier = Modifier.height(28.dp))
-
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 520.dp),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                StatBadgeCard(
-                    label = primaryLabel,
-                    value = summary?.primaryStatValue ?: "0",
-                    modifier = Modifier.weight(1f),
+                SettingsGearButton(
+                    onClick = onOpenSettings,
+                    tag = "result_settings_icon_button",
                 )
-                StatBadgeCard(
-                    label = stringResource(R.string.stat_turns),
-                    value = summary?.secondaryStatValue ?: "0",
-                    modifier = Modifier.weight(1f),
-                )
-                if (summary?.boardLabel != null) {
-                    StatBadgeCard(
-                        label = stringResource(R.string.stat_board),
-                        value = summary.boardLabel,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
             }
-
-            val showFairDice = (summary?.gameId == GameId.LUDO) &&
-                (fairDiceMismatch || fairDiceVerifiedCount > 0 || (summary.verifiedRolls ?: 0) > 0)
-            if (showFairDice) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .widthIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                if (summary != null) {
+                    GameArtworkIcon(gameId = summary.gameId, size = 38.dp)
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+                PlayerAvatar(
+                    displayName = summary?.winnerName?.ifBlank { profile.safeDisplayName() } ?: profile.safeDisplayName(),
+                    ringColor = winnerColor,
+                    avatarBitmap = if (summary?.winnerSeatIndex == 0 && summary.humanWon) avatarBitmap else null,
+                    styleIndex = if (summary?.winnerSeatIndex == 0) profile.avatarStyleIndex else (summary?.winnerColorIndex ?: 0),
+                    size = 78.dp,
+                )
                 Spacer(modifier = Modifier.height(14.dp))
-                val badgeColor = if (fairDiceMismatch) SeatCoral else SeatEmerald
-                val count = maxOf(fairDiceVerifiedCount, summary.verifiedRolls ?: 0)
-                val badgeLabel = if (fairDiceMismatch) {
-                    stringResource(R.string.mp_roll_check_failed)
-                } else {
-                    stringResource(R.string.mp_fair_dice_verified) + " · " + stringResource(R.string.ludo_verified_rolls, count)
-                }
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = BnSurface,
-                    border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.55f)),
-                ) {
-                    Text(
-                        text = badgeLabel,
-                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                        color = badgeColor,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    )
-                }
-            }
-
-            if (summary?.gameId == GameId.DOTS_AND_BOXES && stats.bestDotsScore > 0) {
-                Spacer(modifier = Modifier.height(12.dp))
                 Text(
-                    text = "${stringResource(R.string.stat_best_score)}: ${stats.bestDotsScore}",
-                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                    color = BnTextSecondary,
-                )
-            }
-
-            if (isMultiplayer && rematchNote != null) {
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(
-                    text = rematchNote,
-                    style = MaterialTheme.typography.bodyMedium,
+                    text = title,
+                    style = MaterialTheme.typography.displaySmall,
                     color = BnGold,
                     textAlign = TextAlign.Center,
                 )
-            }
-        }
+                Spacer(modifier = Modifier.height(18.dp))
 
-        Column(modifier = Modifier.widthIn(max = 420.dp)) {
-            GoldPrimaryButton(
-                label = rematchLabelOverride ?: stringResource(R.string.rematch),
-                enabled = rematchEnabled,
-                onClick = onRematch,
-                modifier = Modifier.testTag("result_rematch_button"),
-            )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    StatBadgeCard(
+                        label = primaryLabel,
+                        value = summary?.primaryStatValue ?: "0",
+                        modifier = Modifier.weight(1f),
+                    )
+                    StatBadgeCard(
+                        label = stringResource(R.string.stat_turns),
+                        value = summary?.secondaryStatValue ?: "0",
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (summary?.boardLabel != null) {
+                        StatBadgeCard(
+                            label = stringResource(R.string.stat_board),
+                            value = summary.boardLabel,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+
+                // Ranked leaderboard card (no slash fractions!)
+                if (standings.size >= 2) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(BnCardGradient)
+                            .cardTopHighlight(16.dp)
+                            .border(1.dp, BnBorder, RoundedCornerShape(16.dp))
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                            .testTag("result_leaderboard_card"),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.result_leaderboard_title),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = BnTextSecondary,
+                        )
+                        standings.forEachIndexed { idx, entry ->
+                            val rankRes = when (idx) {
+                                0 -> R.string.result_rank_1
+                                1 -> R.string.result_rank_2
+                                2 -> R.string.result_rank_3
+                                else -> R.string.result_rank_4
+                            }
+                            val scoreText = when (entry.scoreKind) {
+                                "boxes" -> stringResource(R.string.result_boxes_score, entry.scoreValue)
+                                "captures" -> stringResource(R.string.result_captures_score, entry.scoreValue)
+                                "home" -> stringResource(R.string.result_home_score, entry.scoreValue)
+                                "points" -> stringResource(R.string.result_points_score, entry.scoreValue)
+                                "pocketed" -> stringResource(R.string.result_pocketed_score, entry.scoreValue)
+                                "moves" -> stringResource(R.string.result_moves_score, entry.scoreValue)
+                                else -> entry.scoreValue.toString()
+                            }
+                            val seatColor = SeatColors.getOrElse(entry.colorIndex.mod(SeatColors.size)) { BnGold }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        if (entry.isWinner) BnGold.copy(alpha = 0.08f) else Color.Transparent
+                                    )
+                                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = stringResource(rankRes),
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontFeatureSettings = "tnum",
+                                    ),
+                                    color = if (entry.isWinner) BnGold else BnTextSecondary,
+                                    modifier = Modifier.width(34.dp),
+                                )
+                                PlayerAvatar(
+                                    displayName = entry.name,
+                                    ringColor = seatColor,
+                                    avatarBitmap = if (entry.isLocalUser) avatarBitmap else null,
+                                    styleIndex = if (entry.isLocalUser) profile.avatarStyleIndex else entry.colorIndex,
+                                    size = 30.dp,
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = entry.name,
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontWeight = if (entry.isWinner) FontWeight.SemiBold else FontWeight.Normal,
+                                    ),
+                                    color = BnTextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = if (entry.scoreKind == "moves") {
+                                        when {
+                                            isDraw -> stringResource(R.string.result_draw_badge)
+                                            entry.isWinner -> stringResource(R.string.result_winner_badge)
+                                            else -> scoreText
+                                        }
+                                    } else {
+                                        scoreText
+                                    },
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontFeatureSettings = "tnum",
+                                    ),
+                                    color = if (entry.isWinner) BnGold else BnTextSecondary,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Ludo Fair dice verified shield card
+                val showFairDice = (summary?.gameId == GameId.LUDO) &&
+                    (fairDiceMismatch || fairDiceVerifiedCount > 0 || (summary.verifiedRolls ?: 0) > 0)
+                if (showFairDice) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    val badgeColor = if (fairDiceMismatch) SeatCoral else SeatEmerald
+                    val count = maxOf(fairDiceVerifiedCount, summary.verifiedRolls ?: 0)
+                    val badgeTitle = if (fairDiceMismatch) {
+                        stringResource(R.string.mp_roll_check_failed)
+                    } else {
+                        stringResource(R.string.mp_fair_dice_verified)
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = BnSurface,
+                        border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.55f)),
+                        modifier = Modifier.fillMaxWidth().testTag("result_fair_dice_card"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.VerifiedUser,
+                                contentDescription = null,
+                                tint = badgeColor,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (fairDiceMismatch) {
+                                    badgeTitle
+                                } else {
+                                    badgeTitle + " · " + stringResource(R.string.ludo_verified_rolls, count)
+                                },
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFeatureSettings = "tnum",
+                                ),
+                                color = badgeColor,
+                            )
+                        }
+                    }
+                }
+
+                if (summary?.gameId == GameId.DOTS_AND_BOXES && stats.bestDotsScore > 0) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "${stringResource(R.string.stat_best_score)}: ${stats.bestDotsScore}",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                        color = BnTextSecondary,
+                    )
+                }
+
+                if (isMultiplayer && rematchNote != null) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = rematchNote,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = BnGold,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+
             Spacer(modifier = Modifier.height(12.dp))
-            GoldOutlinedButton(
-                label = stringResource(R.string.home),
-                onClick = onHome,
-                modifier = Modifier.testTag("result_home_button"),
-            )
-            Spacer(modifier = Modifier.height(8.dp))
+            Column(modifier = Modifier.widthIn(max = 420.dp)) {
+                GoldPrimaryButton(
+                    label = rematchLabelOverride ?: stringResource(R.string.rematch),
+                    enabled = rematchEnabled,
+                    onClick = onRematch,
+                    modifier = Modifier.testTag("result_rematch_button"),
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                GoldOutlinedButton(
+                    label = stringResource(R.string.home),
+                    onClick = onHome,
+                    modifier = Modifier.testTag("result_home_button"),
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+            }
         }
     }
 }

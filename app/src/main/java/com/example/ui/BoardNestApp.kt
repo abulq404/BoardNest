@@ -1,10 +1,13 @@
 package com.example.ui
 
+import android.net.Uri
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -61,6 +64,8 @@ import com.example.ui.screens.PlayersScreen
 import com.example.ui.screens.ReconnectingPill
 import com.example.ui.screens.ResultScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.components.rememberReducedMotion
+import com.example.ui.screens.ResultStandingEntry
 import com.example.ui.screens.SholoGutiScreen
 import com.example.ui.screens.SplashScreen
 import com.example.ui.theme.BoardNestTheme
@@ -93,6 +98,8 @@ private fun routeForGame(gameId: GameId): Any = when (gameId) {
 @Composable
 fun BoardNestApp(
     viewModel: BoardNestViewModel = viewModel(),
+    pendingJoinUri: Uri? = null,
+    onJoinUriConsumed: () -> Unit = {},
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val profile by viewModel.profile.collectAsStateWithLifecycle()
@@ -139,7 +146,19 @@ fun BoardNestApp(
 
     BoardNestTheme {
         val navController = rememberNavController()
+        val reducedMotion = rememberReducedMotion()
         var autoPausedForSettings by remember { mutableStateOf(false) }
+
+        LaunchedEffect(pendingJoinUri) {
+            val uri = pendingJoinUri ?: return@LaunchedEffect
+            val handled = viewModel.handleJoinDeepLink(uri.toString())
+            if (handled) {
+                navController.navigate(NearbyRoute) {
+                    launchSingleTop = true
+                }
+            }
+            onJoinUriConsumed()
+        }
 
         val openSettings: (Boolean) -> Unit = { fromActiveGame ->
             viewModel.playTap()
@@ -256,10 +275,22 @@ fun BoardNestApp(
             NavHost(
                 navController = navController,
                 startDestination = SplashRoute,
-                enterTransition = { fadeIn(animationSpec = tween(160)) },
-                exitTransition = { fadeOut(animationSpec = tween(120)) },
-                popEnterTransition = { fadeIn(animationSpec = tween(160)) },
-                popExitTransition = { fadeOut(animationSpec = tween(120)) },
+                enterTransition = {
+                    if (reducedMotion) EnterTransition.None
+                    else fadeIn(animationSpec = tween(220)) + slideInHorizontally(tween(220)) { it / 14 }
+                },
+                exitTransition = {
+                    if (reducedMotion) ExitTransition.None
+                    else fadeOut(animationSpec = tween(180)) + slideOutHorizontally(tween(180)) { -it / 18 }
+                },
+                popEnterTransition = {
+                    if (reducedMotion) EnterTransition.None
+                    else fadeIn(animationSpec = tween(220)) + slideInHorizontally(tween(220)) { -it / 18 }
+                },
+                popExitTransition = {
+                    if (reducedMotion) ExitTransition.None
+                    else fadeOut(animationSpec = tween(180)) + slideOutHorizontally(tween(180)) { it / 14 }
+                },
             ) {
                 composable<SplashRoute>(
                     enterTransition = { EnterTransition.None },
@@ -346,9 +377,16 @@ fun BoardNestApp(
                             viewModel.leaveMultiplayerSession()
                             navController.popBackStack()
                         },
+                        onSelectTab = { viewModel.setNearbyTab(it) },
                         onStartScan = { viewModel.startNearbyScan() },
                         onHostRoom = { viewModel.hostNearbyRoom() },
                         onJoinRoom = { viewModel.joinNearbyRoom(it) },
+                        onSwitchGameForRoom = { viewModel.switchToGameForRoom(it) },
+                        onConnectManualIp = { ip, port, room -> viewModel.connectManualIp(ip, port, room) },
+                        onImportQrPhoto = { viewModel.importQrPhoto(it) },
+                        onConnectPairedBluetooth = { viewModel.connectPairedBluetoothDevice(it) },
+                        onSwitchToClassicBluetooth = { viewModel.switchToClassicBluetooth() },
+                        onRefreshPairedDevices = { viewModel.refreshPairedBluetoothDevices() },
                         onCancelConnect = { viewModel.cancelNearbyConnect() },
                         onOpenDebugPreviewLobby = { viewModel.openDebugPreviewLobby() },
                         onUpdateProfileName = {
@@ -856,11 +894,117 @@ fun BoardNestApp(
                         stringResource(R.string.mp_guest_wants_rematch, mpOverlay.rematchRequesterName ?: "Player")
                     } else null
 
+                    val effectiveSummary = if (isMpActive) mpSummary else lastResult
+                    val localSeatIdx = if (isMpActive) mpOverlay.localSeatIndex else 0
+                    val standings = remember(
+                        isMpActive,
+                        effectiveSummary,
+                        dotsSession.state,
+                        ludoSession.state,
+                        sholoSession.state,
+                        carromSession.state,
+                        chessSession.state,
+                        mpDotsState,
+                        mpLudoState,
+                        mpSholoState,
+                        mpCarromState,
+                        mpChessState,
+                    ) {
+                        val gId = effectiveSummary?.gameId ?: return@remember emptyList()
+                        val outcome = effectiveSummary.outcome
+                        when (gId) {
+                            GameId.DOTS_AND_BOXES -> {
+                                val st = if (isMpActive) mpDotsState else dotsSession.state
+                                st?.seats?.mapIndexed { idx, seat ->
+                                    val score = st.scores.getOrElse(idx) { 0 }
+                                    ResultStandingEntry(
+                                        seatIndex = idx,
+                                        name = seat.name,
+                                        colorIndex = seat.colorIndex,
+                                        sortScore = score,
+                                        scoreKind = "boxes",
+                                        scoreValue = score,
+                                        isWinner = !outcome.isDraw && outcome.winnerSeats.contains(idx),
+                                        isLocalUser = idx == localSeatIdx,
+                                    )
+                                }?.sortedByDescending { it.sortScore }.orEmpty()
+                            }
+                            GameId.LUDO -> {
+                                val st = if (isMpActive) mpLudoState else ludoSession.state
+                                st?.seats?.mapIndexed { idx, seat ->
+                                    val homeCount = st.tokenProgress.getOrNull(idx)?.count { it == com.example.games.ludo.LudoState.HOME_PROGRESS } ?: 0
+                                    val isWin = !outcome.isDraw && outcome.winnerSeats.contains(idx)
+                                    ResultStandingEntry(
+                                        seatIndex = idx,
+                                        name = seat.name,
+                                        colorIndex = seat.colorIndex,
+                                        sortScore = (if (isWin) 100 else 0) + homeCount * 10 + st.capturesBySeat.getOrElse(idx) { 0 },
+                                        scoreKind = "home",
+                                        scoreValue = homeCount,
+                                        isWinner = isWin,
+                                        isLocalUser = idx == localSeatIdx,
+                                    )
+                                }?.sortedByDescending { it.sortScore }.orEmpty()
+                            }
+                            GameId.SHOLO_GUTI -> {
+                                val st = if (isMpActive) mpSholoState else sholoSession.state
+                                st?.seats?.mapIndexed { idx, seat ->
+                                    val caps = st.capturesBySeat.getOrElse(idx) { 0 }
+                                    ResultStandingEntry(
+                                        seatIndex = idx,
+                                        name = seat.name,
+                                        colorIndex = seat.colorIndex,
+                                        sortScore = caps,
+                                        scoreKind = "captures",
+                                        scoreValue = caps,
+                                        isWinner = !outcome.isDraw && outcome.winnerSeats.contains(idx),
+                                        isLocalUser = idx == localSeatIdx,
+                                    )
+                                }?.sortedByDescending { it.sortScore }.orEmpty()
+                            }
+                            GameId.CARROM -> {
+                                val st = if (isMpActive) mpCarromState else carromSession.state
+                                val isPts = st?.rules?.preset != com.example.games.carrom.CarromPreset.DISC_POOL
+                                st?.seats?.mapIndexed { idx, seat ->
+                                    val v = if (isPts) st.scores.getOrElse(idx) { 0 } else st.pocketedCountBySeat.getOrElse(idx) { 0 }
+                                    ResultStandingEntry(
+                                        seatIndex = idx,
+                                        name = seat.name,
+                                        colorIndex = seat.colorIndex,
+                                        sortScore = v,
+                                        scoreKind = if (isPts) "points" else "pocketed",
+                                        scoreValue = v,
+                                        isWinner = !outcome.isDraw && outcome.winnerSeats.contains(idx),
+                                        isLocalUser = idx == localSeatIdx,
+                                    )
+                                }?.sortedByDescending { it.sortScore }.orEmpty()
+                            }
+                            GameId.CHESS -> {
+                                val st = if (isMpActive) mpChessState else chessSession.state
+                                st?.seats?.mapIndexed { idx, seat ->
+                                    val isWin = !outcome.isDraw && outcome.winnerSeats.contains(idx)
+                                    ResultStandingEntry(
+                                        seatIndex = idx,
+                                        name = seat.name,
+                                        colorIndex = seat.colorIndex,
+                                        sortScore = if (isWin) 1 else 0,
+                                        scoreKind = "moves",
+                                        scoreValue = st.fullMoveNumber,
+                                        isWinner = isWin,
+                                        isLocalUser = idx == localSeatIdx,
+                                    )
+                                }?.sortedByDescending { it.sortScore }.orEmpty()
+                            }
+                            else -> emptyList()
+                        }
+                    }
+
                     ResultScreen(
-                        summary = if (isMpActive) mpSummary else lastResult,
+                        summary = effectiveSummary,
                         stats = stats,
                         profile = profile,
                         avatarBitmap = avatarBitmap,
+                        standings = standings,
                         isMultiplayer = isMpActive,
                         fairDiceVerifiedCount = if (isMpActive) mpOverlay.verifiedRollsCount else 0,
                         fairDiceMismatch = if (isMpActive) mpOverlay.hasIntegrityMismatch else false,

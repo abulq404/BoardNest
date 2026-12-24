@@ -101,9 +101,9 @@ private val CarromCoinWhite = Color(0xFFF2ECDC)
 private val CarromCoinBlack = Color(0xFF222931)
 private val CarromWoodInner = Color(0xFFCFA878)
 private val CarromLineDark = Color(0xFF4A3628)
-private val PowerLowGreen = Color(0xFF56C88C)
-private val PowerMidGold = Color(0xFFF0B608)
-private val PowerHighCoral = Color(0xFFE56B6F)
+private val PowerLowGreen = Color(0xFF4FA883)
+private val PowerMidGold = Color(0xFFE2BE78)
+private val PowerHighCoral = Color(0xFFD96B59)
 
 private data class RenderedCarromPiece(
     val piece: CarromPiece,
@@ -791,36 +791,55 @@ private fun CarromBaselineSliderBar(
             drawCircle(CarromQueen.copy(alpha = if (enabled) 0.85f else 0.35f), endR, Offset(inset + endR * 1.4f, trackY))
             drawCircle(CarromQueen.copy(alpha = if (enabled) 0.85f else 0.35f), endR, Offset(inset + trackW - endR * 1.4f, trackY))
 
-            // Thumb synced 1:1 with sliderBaselinePos
+            // Tactile rounded grip thumb with subtle knurled grooves synced 1:1 with sliderBaselinePos
             val thumbX = inset + clampedValue * trackW
-            val thumbR = 14.dp.toPx()
+            val thumbHalfW = 15.dp.toPx()
+            val thumbHalfH = 13.5.dp.toPx()
+            val thumbCorner = CornerRadius(10.dp.toPx(), 10.dp.toPx())
             val thumbOutline = if (isInvalid && enabled) SeatCoral else if (enabled) accentColor else BnBorder
 
-            drawCircle(
-                color = Color.Black.copy(alpha = 0.35f),
-                radius = thumbR * 1.08f,
-                center = Offset(thumbX, trackY + 1.5.dp.toPx()),
+            drawRoundRect(
+                color = Color.Black.copy(alpha = 0.42f),
+                topLeft = Offset(thumbX - thumbHalfW, trackY - thumbHalfH + 2.dp.toPx()),
+                size = Size(thumbHalfW * 2f, thumbHalfH * 2f),
+                cornerRadius = thumbCorner,
             )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color(0xFFF6F1E6), Color(0xFFD6CEBE)),
-                    center = Offset(thumbX - thumbR * 0.25f, trackY - thumbR * 0.25f),
-                    radius = thumbR * 1.3f,
+            drawRoundRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(Color(0xFFFAF5EC), Color(0xFFE6DEC9), Color(0xFFCBBFA5)),
+                    startY = trackY - thumbHalfH,
+                    endY = trackY + thumbHalfH,
                 ),
-                radius = thumbR,
-                center = Offset(thumbX, trackY),
+                topLeft = Offset(thumbX - thumbHalfW, trackY - thumbHalfH),
+                size = Size(thumbHalfW * 2f, thumbHalfH * 2f),
+                cornerRadius = thumbCorner,
             )
-            drawCircle(
+            // Subtle knurled grip grooves across the thumb center
+            val grooveH = 6.5.dp.toPx()
+            val grooveGap = 4.2.dp.toPx()
+            for (g in -1..1) {
+                val gx = thumbX + g * grooveGap
+                drawLine(
+                    color = Color(0xFF7D7260).copy(alpha = if (enabled) 0.55f else 0.25f),
+                    start = Offset(gx, trackY - grooveH),
+                    end = Offset(gx, trackY + grooveH),
+                    strokeWidth = 1.5.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
+                drawLine(
+                    color = Color.White.copy(alpha = if (enabled) 0.65f else 0.25f),
+                    start = Offset(gx + 0.9.dp.toPx(), trackY - grooveH),
+                    end = Offset(gx + 0.9.dp.toPx(), trackY + grooveH),
+                    strokeWidth = 0.8.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
+            }
+            drawRoundRect(
                 color = thumbOutline,
-                radius = thumbR,
-                center = Offset(thumbX, trackY),
-                style = Stroke(width = 2.8.dp.toPx()),
-            )
-            drawCircle(
-                color = if (isInvalid && enabled) SeatCoral.copy(alpha = 0.7f) else BnGold.copy(alpha = if (enabled) 0.85f else 0.3f),
-                radius = thumbR * 0.44f,
-                center = Offset(thumbX, trackY),
-                style = Stroke(width = 1.6.dp.toPx()),
+                topLeft = Offset(thumbX - thumbHalfW, trackY - thumbHalfH),
+                size = Size(thumbHalfW * 2f, thumbHalfH * 2f),
+                cornerRadius = thumbCorner,
+                style = Stroke(width = 2.6.dp.toPx()),
             )
         }
     }
@@ -1101,22 +1120,45 @@ private fun DrawScope.drawCarromBoardSurface(
     val minP = (CarromGeometry.BOARD_MIN * s).toFloat()
     val spanP = (CarromGeometry.BOARD_SPAN * s).toFloat()
 
-    // Outer beveled dark-wood frame
+    // Layered dark walnut beveled frame (#24170F -> #3D281A -> #5A3B24)
+    val outerCorner = CornerRadius(s * 0.048f, s * 0.048f)
     drawRoundRect(
-        color = CarromFrame,
+        color = Color(0xFF24170F),
         topLeft = Offset.Zero,
         size = Size(s, s),
-        cornerRadius = CornerRadius(s * 0.045f, s * 0.045f),
+        cornerRadius = outerCorner,
     )
     drawRoundRect(
-        color = Color(0xFF473528),
-        topLeft = Offset(2f, 2f),
-        size = Size(s - 4f, s - 4f),
+        brush = Brush.linearGradient(
+            colors = listOf(Color(0xFF5A3B24), Color(0xFF3D281A), Color(0xFF24170F)),
+            start = Offset.Zero,
+            end = Offset(s, s),
+        ),
+        topLeft = Offset(s * 0.008f, s * 0.008f),
+        size = Size(s * 0.984f, s * 0.984f),
         cornerRadius = CornerRadius(s * 0.044f, s * 0.044f),
-        style = Stroke(width = 3f),
+    )
+    drawRoundRect(
+        brush = Brush.linearGradient(
+            colors = listOf(Color(0xFF3D281A), Color(0xFF24170F)),
+            start = Offset.Zero,
+            end = Offset(s, s),
+        ),
+        topLeft = Offset(s * 0.022f, s * 0.022f),
+        size = Size(s * 0.956f, s * 0.956f),
+        cornerRadius = CornerRadius(s * 0.036f, s * 0.036f),
+    )
+    // Subtle top-left bevel highlight seam
+    drawRoundRect(
+        color = Color(0xFF7B5639).copy(alpha = 0.42f),
+        topLeft = Offset(s * 0.01f, s * 0.01f),
+        size = Size(s * 0.98f, s * 0.98f),
+        cornerRadius = CornerRadius(s * 0.043f, s * 0.043f),
+        style = Stroke(width = 2.2f),
     )
 
-    // Matte warm wood playing surface with subtle radial sheen
+    // Matte warm wood playing surface with subtle radial sheen + inner recess shadow
+    val playCorner = CornerRadius(s * 0.026f, s * 0.026f)
     drawRoundRect(
         brush = Brush.radialGradient(
             colors = listOf(CarromTan, CarromWoodInner),
@@ -1125,7 +1167,14 @@ private fun DrawScope.drawCarromBoardSurface(
         ),
         topLeft = Offset(minP, minP),
         size = Size(spanP, spanP),
-        cornerRadius = CornerRadius(s * 0.025f, s * 0.025f),
+        cornerRadius = playCorner,
+    )
+    drawRoundRect(
+        color = Color(0xFF24170F).copy(alpha = 0.36f),
+        topLeft = Offset(minP, minP),
+        size = Size(spanP, spanP),
+        cornerRadius = playCorner,
+        style = Stroke(width = s * 0.009f),
     )
 
     // Classic diagonal guide lines toward pockets
@@ -1193,12 +1242,34 @@ private fun DrawScope.drawCarromBoardSurface(
         drawCircle(color = CarromLineDark.copy(alpha = 0.6f), radius = sr * 0.62f, center = o1, style = Stroke(width = s * 0.003f))
     }
 
-    // 4 deep corner pockets
+    // 4 deep corner pockets with inward radial shadows
     val pRad = (CarromGeometry.POCKET_RADIUS * s).toFloat()
     for ((px, py) in CarromGeometry.POCKETS) {
         val pc = Offset(metrics.toPxX(px), metrics.toPxY(py))
-        drawCircle(color = Color(0xFF3E2D22), radius = pRad * 1.12f, center = pc)
-        drawCircle(color = BnBackground, radius = pRad, center = pc)
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(Color(0xFF0A0F14), Color(0xFF24170F), Color(0xFF3E281A), Color.Transparent),
+                center = pc,
+                radius = pRad * 1.42f,
+            ),
+            radius = pRad * 1.42f,
+            center = pc,
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(Color(0xFF070B0E), Color(0xFF161D24), Color(0xFF2A1C13)),
+                center = Offset(pc.x + pRad * 0.14f, pc.y + pRad * 0.14f),
+                radius = pRad * 1.15f,
+            ),
+            radius = pRad,
+            center = pc,
+        )
+        drawCircle(
+            color = Color(0xFF5A3B24).copy(alpha = 0.48f),
+            radius = pRad * 1.03f,
+            center = pc,
+            style = Stroke(width = (s * 0.004f).coerceAtLeast(1.2f)),
+        )
     }
 }
 
@@ -1236,10 +1307,16 @@ private fun DrawScope.drawCarromPieces(
             )
         }
 
+        // Subtle spin-shrink sink cue as pocketed coins spiral down
+        val isSinking = rp.scale < 0.99f
+        val spinAngle = if (isSinking) ((1f - rp.scale) * 720f * (Math.PI / 180.0)) else 0.0
+        val hlOffsetX = (-cos(spinAngle + Math.PI * 0.25) * rad * 0.28).toFloat()
+        val hlOffsetY = (-sin(spinAngle + Math.PI * 0.25) * rad * 0.28).toFloat()
+
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(fillColor.copy(alpha = 0.98f * alpha), rimColor.copy(alpha = alpha)),
-                center = Offset(center.x - rad * 0.28f, center.y - rad * 0.28f),
+                center = Offset(center.x + hlOffsetX, center.y + hlOffsetY),
                 radius = rad * 1.4f,
             ),
             radius = rad,
@@ -1251,6 +1328,16 @@ private fun DrawScope.drawCarromPieces(
             center = center,
             style = Stroke(width = (rad * 0.16f).coerceAtLeast(1f)),
         )
+        if (isSinking) {
+            // Rotating radial notch gives unmistakable spin-down perception into pocket
+            val nx = center.x + (cos(spinAngle) * rad * 0.62).toFloat()
+            val ny = center.y + (sin(spinAngle) * rad * 0.62).toFloat()
+            drawCircle(
+                color = fillColor.copy(alpha = alpha * 0.85f),
+                radius = (rad * 0.14f).coerceAtLeast(1f),
+                center = Offset(nx, ny),
+            )
+        }
         drawCircle(
             color = (if (p.type == CarromCoinType.STRIKER && isPlacementInvalid) SeatCoral else rimColor).copy(alpha = alpha),
             radius = rad,

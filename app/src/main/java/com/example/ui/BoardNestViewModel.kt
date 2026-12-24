@@ -43,13 +43,20 @@ import com.example.multiplayer.protocol.TransportType
 import com.example.multiplayer.session.LobbyUiState
 import com.example.multiplayer.session.MultiplayerGameOverlayState
 import com.example.multiplayer.session.MultiplayerSessionManager
+import com.example.multiplayer.session.NearbyTab
 import com.example.multiplayer.session.NearbyUiState
+import com.example.multiplayer.transport.BluetoothRfcommTransport
+import com.example.multiplayer.transport.CompositeWifiTransport
 import com.example.multiplayer.transport.DiscoveredRoom
+import com.example.multiplayer.transport.JoinLinkData
+import com.example.multiplayer.transport.JoinLinkParser
 import com.example.multiplayer.transport.LocalLanTransport
 import com.example.multiplayer.transport.LoopbackFakeTransport
 import com.example.multiplayer.transport.LoopbackHub
 import com.example.multiplayer.transport.NearbyConnectionsTransport
 import com.example.multiplayer.transport.NearbyPermissionHelper
+import com.example.multiplayer.transport.PairedBluetoothDeviceInfo
+import com.example.multiplayer.transport.QrCodeUtil
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -546,24 +553,92 @@ class BoardNestViewModel(application: Application) : AndroidViewModel(applicatio
         )
     }
 
-    fun openNearbySession() {
+    fun openNearbySession(initialTab: NearbyTab = NearbyTab.JOIN) {
         val cfg = _setup.value
         val app = getApplication<Application>()
         val hasPlayServices = NearbyPermissionHelper.isPlayServicesAvailable(app)
-        val useFallback = cfg.selectedMode == MatchMode.SAME_WIFI && !hasPlayServices
+        val useLanFallbackOnly = cfg.selectedMode == MatchMode.SAME_WIFI && !hasPlayServices
         val transport = when {
-            useFallback -> LocalLanTransport(app)
+            cfg.selectedMode == MatchMode.BLUETOOTH && !hasPlayServices -> BluetoothRfcommTransport(app)
             cfg.selectedMode == MatchMode.BLUETOOTH -> NearbyConnectionsTransport(app, TransportType.BLUETOOTH_P2P)
-            else -> NearbyConnectionsTransport(app, TransportType.WIFI_STAR)
+            useLanFallbackOnly -> LocalLanTransport(app)
+            else -> CompositeWifiTransport(app)
         }
+        val usingClassicBt = transport is BluetoothRfcommTransport
         _isMultiplayerActive.value = true
         multiplayerSession.attachTransport(
             newTransport = transport,
             gameId = cfg.selectedGame,
             mode = cfg.selectedMode,
             profile = buildLocalPeerProfile(),
-            usingLocalWifiFallback = useFallback
+            usingLocalWifiFallback = useLanFallbackOnly,
+            usingClassicBluetoothFallback = usingClassicBt,
+            initialTab = initialTab
         )
+        refreshPairedBluetoothDevices()
+    }
+
+    fun switchToClassicBluetooth(initialTab: NearbyTab = NearbyTab.JOIN) {
+        val cfg = _setup.value
+        val app = getApplication<Application>()
+        _setup.update { it.copy(selectedMode = MatchMode.BLUETOOTH) }
+        val transport = BluetoothRfcommTransport(app)
+        _isMultiplayerActive.value = true
+        multiplayerSession.attachTransport(
+            newTransport = transport,
+            gameId = cfg.selectedGame,
+            mode = MatchMode.BLUETOOTH,
+            profile = buildLocalPeerProfile(),
+            usingLocalWifiFallback = false,
+            usingClassicBluetoothFallback = true,
+            initialTab = initialTab
+        )
+        refreshPairedBluetoothDevices()
+    }
+
+    fun refreshPairedBluetoothDevices() {
+        val app = getApplication<Application>()
+        val bonded = NearbyPermissionHelper.getBondedBluetoothDevices(app)
+        multiplayerSession.updatePairedDevices(bonded)
+    }
+
+    fun setNearbyTab(tab: NearbyTab) = multiplayerSession.setNearbyTab(tab)
+
+    fun switchToGameForRoom(gameIdName: String) {
+        val targetGame = runCatching { GameId.valueOf(gameIdName.uppercase()) }.getOrNull() ?: return
+        _setup.update { it.copy(selectedGame = targetGame) }
+        openNearbySession(initialTab = NearbyTab.JOIN)
+        startNearbyScan()
+    }
+
+    fun connectManualIp(ip: String, portText: String, roomCode: String): Boolean {
+        val port = portText.trim().toIntOrNull() ?: return false
+        if (!JoinLinkParser.isValidIpv4(ip) || port !in 1..65535 || roomCode.isBlank()) return false
+        multiplayerSession.connectDirectLan(ip.trim(), port, roomCode.trim(), _setup.value.selectedGame.name)
+        return true
+    }
+
+    fun connectPairedBluetoothDevice(device: PairedBluetoothDeviceInfo) {
+        val app = getApplication<Application>()
+        if (!nearbyState.value.usingClassicBluetoothFallback) {
+            switchToClassicBluetooth(NearbyTab.JOIN)
+        }
+        multiplayerSession.connectPairedBluetoothDevice(device)
+    }
+
+    fun handleJoinDeepLink(rawUri: String): Boolean {
+        val parsed: JoinLinkData = JoinLinkParser.parse(rawUri) ?: return false
+        val targetGame = runCatching { GameId.valueOf(parsed.gameId.uppercase()) }.getOrDefault(_setup.value.selectedGame)
+        _setup.update { it.copy(selectedGame = targetGame, selectedMode = MatchMode.SAME_WIFI) }
+        openNearbySession(initialTab = NearbyTab.JOIN)
+        multiplayerSession.connectDirectLan(parsed.ip, parsed.port, parsed.roomCode, targetGame.name)
+        return true
+    }
+
+    fun importQrPhoto(uri: Uri): Boolean {
+        val app = getApplication<Application>()
+        val raw = QrCodeUtil.decodeQrFromUri(app, uri) ?: return false
+        return handleJoinDeepLink(raw)
     }
 
     fun openDebugPreviewLobby() {

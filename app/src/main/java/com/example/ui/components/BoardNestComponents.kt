@@ -1,6 +1,10 @@
 package com.example.ui.components
 
+import android.provider.Settings
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -37,13 +41,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -71,6 +80,61 @@ import com.example.ui.theme.BnSurface
 import com.example.ui.theme.BnTextPrimary
 import com.example.ui.theme.BnTextSecondary
 import com.example.ui.theme.SeatShapes
+
+val BnCardTopColor = Color(0xFF1C2733)
+val BnCardBottomColor = Color(0xFF151E28)
+val BnCardGradient: Brush = Brush.verticalGradient(
+    colors = listOf(BnCardTopColor, BnCardBottomColor),
+)
+
+@Composable
+fun rememberReducedMotion(): Boolean {
+    val context = LocalContext.current
+    return remember(context) {
+        try {
+            Settings.Global.getFloat(
+                context.contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f,
+            ) == 0f
+        } catch (_: Throwable) {
+            false
+        }
+    }
+}
+
+fun Modifier.pressScale(
+    interactionSource: MutableInteractionSource,
+    reducedMotion: Boolean = false,
+    pressedScale: Float = 0.97f,
+): Modifier = composed {
+    if (reducedMotion) return@composed this
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) pressedScale else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessHigh,
+        ),
+        label = "press_scale",
+    )
+    this.graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+    }
+}
+
+fun Modifier.cardTopHighlight(cornerRadiusDp: Dp = 16.dp): Modifier = this.drawWithContent {
+    drawContent()
+    val strokePx = 0.75.dp.toPx()
+    val inset = cornerRadiusDp.toPx() * 0.55f
+    drawLine(
+        color = Color.White.copy(alpha = 0.06f),
+        start = Offset(inset, strokePx),
+        end = Offset(size.width - inset, strokePx),
+        strokeWidth = strokePx,
+    )
+}
 
 /**
  * Custom vector BoardNest emblem matching the attached icon:
@@ -151,6 +215,7 @@ fun ScreenHeader(
     title: String,
     modifier: Modifier = Modifier,
     onBack: (() -> Unit)? = null,
+    leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     Row(
@@ -171,6 +236,10 @@ fun ScreenHeader(
                 )
             }
             Spacer(modifier = Modifier.width(4.dp))
+        }
+        if (leading != null) {
+            leading()
+            Spacer(modifier = Modifier.width(10.dp))
         }
         Text(
             text = title,
@@ -247,9 +316,12 @@ fun GoldPrimaryButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val reducedMotion = rememberReducedMotion()
     Button(
         onClick = onClick,
         enabled = enabled,
+        interactionSource = interactionSource,
         shape = RoundedCornerShape(16.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = BnGold,
@@ -259,7 +331,8 @@ fun GoldPrimaryButton(
         ),
         modifier = modifier
             .fillMaxWidth()
-            .height(54.dp),
+            .height(54.dp)
+            .pressScale(interactionSource, reducedMotion),
     ) {
         Text(
             text = label,
@@ -277,9 +350,12 @@ fun GoldOutlinedButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val reducedMotion = rememberReducedMotion()
     OutlinedButton(
         onClick = onClick,
         enabled = enabled,
+        interactionSource = interactionSource,
         shape = RoundedCornerShape(16.dp),
         border = BorderStroke(1.2.dp, if (enabled) BnGold.copy(alpha = 0.72f) else BnBorder),
         colors = ButtonDefaults.outlinedButtonColors(
@@ -289,7 +365,8 @@ fun GoldOutlinedButton(
         ),
         modifier = modifier
             .fillMaxWidth()
-            .height(54.dp),
+            .height(54.dp)
+            .pressScale(interactionSource, reducedMotion),
     ) {
         Text(
             text = label,
@@ -364,12 +441,18 @@ fun BoardNestOptionCard(
     )
     val shape = RoundedCornerShape(16.dp)
     val interactionSource = remember { MutableInteractionSource() }
+    val reducedMotion = rememberReducedMotion()
     Row(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 68.dp)
+            .pressScale(interactionSource, reducedMotion)
             .clip(shape)
-            .background(if (enabled) BnSurface else BnSurface.copy(alpha = 0.72f))
+            .then(
+                if (enabled) Modifier.background(BnCardGradient)
+                else Modifier.background(BnSurface.copy(alpha = 0.72f))
+            )
+            .cardTopHighlight(16.dp)
             .border(if (selected && enabled) 1.5.dp else 1.dp, borderColor, shape)
             .clickable(
                 enabled = enabled,

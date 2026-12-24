@@ -107,6 +107,7 @@ import com.example.games.ludo.LudoState
 import com.example.ui.components.LudoDice3D
 import com.example.ui.components.SettingsGearButton
 import com.example.ui.components.TurnToastPill
+import com.example.ui.components.rememberReducedMotion
 import com.example.ui.theme.BnBackground
 import com.example.ui.theme.BnGold
 import com.example.ui.theme.BnSurface
@@ -683,7 +684,8 @@ private fun LudoExternalSeatPod(
     onRoll: () -> Unit,
     onDieSettled: () -> Unit,
 ) {
-    val activeAlpha = if (isActive) 1f else 0.42f
+    val reducedMotion = rememberReducedMotion()
+    val activeAlpha = if (isActive) 1f else 0.45f
     val showCountdownBadge = isActive && remainingSec in 1..10
     val ringColor = when {
         remainingSec in 1..5 -> SeatCoral
@@ -693,6 +695,23 @@ private fun LudoExternalSeatPod(
     val fraction = if (isActive && totalSec > 0 && remainingSec > 0) {
         (remainingSec.toFloat() / totalSec.toFloat()).coerceIn(0f, 1f)
     } else 0f
+    val glowAlpha = if (isActive && !reducedMotion) {
+        val glowTransition = rememberInfiniteTransition(label = "ludo_pod_glow_${seat.seatIndex}")
+        val g by glowTransition.animateFloat(
+            initialValue = 0.22f,
+            targetValue = 0.58f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 950, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "ludo_pod_glow_alpha",
+        )
+        g
+    } else if (isActive) {
+        0.34f
+    } else {
+        0f
+    }
 
     val avatarBox: @Composable () -> Unit = {
         Box(
@@ -739,9 +758,26 @@ private fun LudoExternalSeatPod(
 
     val diceBox: @Composable () -> Unit = {
         Box(
-            modifier = Modifier.size(58.dp),
+            modifier = Modifier.size(62.dp),
             contentAlignment = Alignment.Center,
         ) {
+            if (isActive && glowAlpha > 0f) {
+                Canvas(modifier = Modifier.matchParentSize()) {
+                    drawRoundRect(
+                        color = accentColor.copy(alpha = glowAlpha),
+                        topLeft = Offset(0.5.dp.toPx(), 0.5.dp.toPx()),
+                        size = Size(size.width - 1.dp.toPx(), size.height - 1.dp.toPx()),
+                        cornerRadius = CornerRadius(15.dp.toPx(), 15.dp.toPx()),
+                        style = Stroke(width = 2.4.dp.toPx()),
+                    )
+                    drawRoundRect(
+                        color = accentColor.copy(alpha = glowAlpha * 0.24f),
+                        topLeft = Offset(2.dp.toPx(), 2.dp.toPx()),
+                        size = Size(size.width - 4.dp.toPx(), size.height - 4.dp.toPx()),
+                        cornerRadius = CornerRadius(14.dp.toPx(), 14.dp.toPx()),
+                    )
+                }
+            }
             if (isActive && totalSec > 0 && remainingSec > 0) {
                 Canvas(modifier = Modifier.matchParentSize()) {
                     val strokePx = 2.6.dp.toPx()
@@ -866,28 +902,74 @@ private fun DrawScope.drawReferenceLudoBoard(
         drawRect(color = yColor, topLeft = Offset(xLeft, yTop), size = Size(6 * c, 6 * c))
         drawRect(color = LudoLineDark, topLeft = Offset(xLeft, yTop), size = Size(6 * c, 6 * c), style = Stroke(width = 1.6f))
 
-        // Crisp white inner square with soft rounded corners
+        // Crisp white inner square with soft rounded corners + subtle recessed inner bevel
         val innerPad = c * 0.92f
         val innerSize = 6 * c - innerPad * 2f
+        val innerCorner = CornerRadius(c * 0.36f, c * 0.36f)
+        drawRoundRect(
+            color = Color.Black.copy(alpha = 0.20f),
+            topLeft = Offset(xLeft + innerPad - 1.5f, yTop + innerPad - 1.5f),
+            size = Size(innerSize + 3f, innerSize + 3f),
+            cornerRadius = innerCorner,
+        )
         drawRoundRect(
             color = Color.White,
             topLeft = Offset(xLeft + innerPad, yTop + innerPad),
             size = Size(innerSize, innerSize),
-            cornerRadius = CornerRadius(c * 0.36f, c * 0.36f),
+            cornerRadius = innerCorner,
+        )
+        // Top-left inner recess shadow + bottom-right bright lip
+        drawRoundRect(
+            brush = Brush.linearGradient(
+                colors = listOf(Color.Black.copy(alpha = 0.14f), Color.Transparent, Color.White.copy(alpha = 0.7f)),
+                start = Offset(xLeft + innerPad, yTop + innerPad),
+                end = Offset(xLeft + innerPad + innerSize, yTop + innerPad + innerSize),
+            ),
+            topLeft = Offset(xLeft + innerPad + 1f, yTop + innerPad + 1f),
+            size = Size(innerSize - 2f, innerSize - 2f),
+            cornerRadius = innerCorner,
+            style = Stroke(width = 2.6f),
         )
         drawRoundRect(
-            color = LudoLineDark.copy(alpha = 0.25f),
+            color = LudoLineDark.copy(alpha = 0.28f),
             topLeft = Offset(xLeft + innerPad, yTop + innerPad),
             size = Size(innerSize, innerSize),
-            cornerRadius = CornerRadius(c * 0.36f, c * 0.36f),
+            cornerRadius = innerCorner,
             style = Stroke(width = 1.2f),
         )
 
-        // 4 soft grey circular pedestals (#D2D5DA)
+        // 4 soft grey circular pedestals (#D2D5DA) with subtle recessed cup bevel
         val pedestalOffsets = listOf(1.92f to 1.92f, 1.92f to 4.08f, 4.08f to 1.92f, 4.08f to 4.08f)
         pedestalOffsets.forEach { (pr, pc) ->
             val center = Offset(xLeft + pc * c, yTop + pr * c)
-            drawCircle(color = LudoPedestal, radius = c * 0.60f, center = center)
+            val pRad = c * 0.60f
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0xFFC2C6CD), LudoPedestal, Color(0xFFE7E9ED)),
+                    center = Offset(center.x + pRad * 0.18f, center.y + pRad * 0.18f),
+                    radius = pRad * 1.25f,
+                ),
+                radius = pRad,
+                center = center,
+            )
+            drawArc(
+                color = Color.Black.copy(alpha = 0.20f),
+                startAngle = 160f,
+                sweepAngle = 160f,
+                useCenter = false,
+                topLeft = Offset(center.x - pRad, center.y - pRad),
+                size = Size(pRad * 2f, pRad * 2f),
+                style = Stroke(width = 1.8f, cap = StrokeCap.Round),
+            )
+            drawArc(
+                color = Color.White.copy(alpha = 0.72f),
+                startAngle = -20f,
+                sweepAngle = 160f,
+                useCenter = false,
+                topLeft = Offset(center.x - pRad, center.y - pRad),
+                size = Size(pRad * 2f, pRad * 2f),
+                style = Stroke(width = 1.4f, cap = StrokeCap.Round),
+            )
             drawCircle(color = yColor.copy(alpha = 0.35f), radius = c * 0.44f, center = center, style = Stroke(width = c * 0.08f))
         }
 
@@ -1086,28 +1168,64 @@ private fun DrawScope.drawReferenceLudoBoard(
         val liftPx = arcSin * hopLiftMaxPx
         val popScale = 1f + arcSin * 0.18f
 
-        // Golden shimmer ring on reaching Home
+        // Golden shimmer ring + radial spark burst on reaching Home
         if (hopAnim.toHome && homeRingProgress > 0f) {
+            val hCenter = Offset(endPos.first, endPos.second)
+            val fade = (1f - homeRingProgress).coerceIn(0f, 1f)
             drawCircle(
-                color = BnGold.copy(alpha = (1f - homeRingProgress) * 0.85f),
-                radius = c * (0.4f + homeRingProgress * 1.1f),
-                center = Offset(endPos.first, endPos.second),
-                style = Stroke(width = 4.dp.toPx()),
+                color = BnGold.copy(alpha = fade * 0.90f),
+                radius = c * (0.4f + homeRingProgress * 1.15f),
+                center = hCenter,
+                style = Stroke(width = 4.dp.toPx() * (0.55f + fade * 0.45f)),
             )
-        }
-
-        // Capture impact flash & sliding victim returning to yard pedestal
-        if (hopAnim.capturedVictims.isNotEmpty() && captureProgress > 0f) {
-            val impactT = (captureProgress / 0.32f).coerceIn(0f, 1f)
-            if (impactT < 1f) {
+            drawCircle(
+                color = Color(0xFFFFF4CC).copy(alpha = fade * 0.55f),
+                radius = c * (0.25f + homeRingProgress * 0.78f),
+                center = hCenter,
+                style = Stroke(width = 2.dp.toPx()),
+            )
+            val sparkCount = 8
+            for (i in 0 until sparkCount) {
+                val angle = (2.0 * PI * i / sparkCount) + homeRingProgress * 0.55
+                val dist = c * (0.28f + homeRingProgress * 1.38f)
+                val sx = hCenter.x + (cos(angle) * dist).toFloat()
+                val sy = hCenter.y + (sin(angle) * dist).toFloat()
+                val sparkR = c * (if (i % 2 == 0) 0.12f else 0.08f) * fade
                 drawCircle(
-                    color = Color.White.copy(alpha = (1f - impactT) * 0.88f),
-                    radius = c * (0.35f + impactT * 0.95f),
-                    center = Offset(endPos.first, endPos.second),
-                    style = Stroke(width = 4.dp.toPx()),
+                    color = (if (i % 2 == 0) BnGold else Color(0xFFFFF4CC)).copy(alpha = fade * 0.95f),
+                    radius = sparkR.coerceAtLeast(1f),
+                    center = Offset(sx, sy),
                 )
             }
+        }
+
+        // Capture impact expanding ring burst + micro shadow-pop before sliding victim back to yard
+        if (hopAnim.capturedVictims.isNotEmpty() && captureProgress > 0f) {
+            val impactT = (captureProgress / 0.36f).coerceIn(0f, 1f)
+            val impactFade = (1f - impactT).coerceIn(0f, 1f)
+            if (impactT < 1f) {
+                val hitCenter = Offset(endPos.first, endPos.second)
+                drawCircle(
+                    color = pinColor.copy(alpha = impactFade * 0.42f),
+                    radius = c * (0.25f + impactT * 1.05f),
+                    center = hitCenter,
+                )
+                drawCircle(
+                    color = Color.White.copy(alpha = impactFade * 0.92f),
+                    radius = c * (0.35f + impactT * 1.10f),
+                    center = hitCenter,
+                    style = Stroke(width = 4.dp.toPx() * (0.4f + impactFade * 0.6f)),
+                )
+                drawCircle(
+                    color = pinColor.copy(alpha = impactFade * 0.85f),
+                    radius = c * (0.22f + impactT * 0.72f),
+                    center = hitCenter,
+                    style = Stroke(width = 2.5.dp.toPx()),
+                )
+            }
+            val popT = (captureProgress / 0.25f).coerceIn(0f, 1f)
             val slideT = ((captureProgress - 0.25f) / 0.75f).coerceIn(0f, 1f)
+            val victimPopScale = if (captureProgress < 0.25f) 1f + sin(PI * popT).toFloat() * 0.22f else 1f
             hopAnim.capturedVictims.forEach { victim ->
                 val vVisual = LudoState.visualCorner(victim.corner, rot)
                 val vColor = ludoColorForVisualCorner(vVisual)
@@ -1117,10 +1235,14 @@ private fun DrawScope.drawReferenceLudoBoard(
                 val vEnd = (ox + rc * c) to (oy + rr * c)
                 val vx = vStart.first + (vEnd.first - vStart.first) * slideT
                 val vy = vStart.second + (vEnd.second - vStart.second) * slideT
-                val vLift = sin(PI * slideT).toFloat() * hopLiftMaxPx * 1.15f
+                val vLift = if (captureProgress < 0.25f) {
+                    sin(PI * popT).toFloat() * hopLiftMaxPx * 0.55f
+                } else {
+                    sin(PI * slideT).toFloat() * hopLiftMaxPx * 1.15f
+                }
                 drawTeardropPin(
                     center = Offset(vx, vy),
-                    radius = c * 0.32f,
+                    radius = c * 0.32f * victimPopScale,
                     color = vColor,
                     highlightPulse = null,
                     isPreview = false,

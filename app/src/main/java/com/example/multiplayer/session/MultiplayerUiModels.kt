@@ -6,6 +6,8 @@ import com.example.multiplayer.protocol.LobbyRulesDto
 import com.example.multiplayer.protocol.LobbySeatDto
 import com.example.multiplayer.protocol.TransportType
 import com.example.multiplayer.transport.DiscoveredRoom
+import com.example.multiplayer.transport.ErrorAction
+import com.example.multiplayer.transport.PairedBluetoothDeviceInfo
 
 enum class NearbyPhase {
     IDLE,
@@ -19,18 +21,28 @@ enum class NearbyPhase {
     ERROR
 }
 
+enum class NearbyTab {
+    HOST,
+    JOIN
+}
+
 data class NearbyUiState(
     val gameId: GameId = GameId.DOTS_AND_BOXES,
     val matchMode: MatchMode = MatchMode.SAME_WIFI,
     val transportType: TransportType = TransportType.WIFI_STAR,
+    val selectedTab: NearbyTab = NearbyTab.JOIN,
     val phase: NearbyPhase = NearbyPhase.IDLE,
     val rooms: List<DiscoveredRoom> = emptyList(),
+    val pairedDevices: List<PairedBluetoothDeviceInfo> = emptyList(),
     val connectingRoom: DiscoveredRoom? = null,
     val errorMessage: String? = null,
+    val errorAction: ErrorAction = ErrorAction.NONE,
     val noticeMessage: String? = null,
     val usingLocalWifiFallback: Boolean = false,
+    val usingClassicBluetoothFallback: Boolean = false,
     val playServicesAvailable: Boolean = true,
-    val scanTimedOut: Boolean = false
+    val scanTimedOut: Boolean = false,
+    val showClassicBtHint: Boolean = false
 )
 
 data class LobbyUiState(
@@ -48,7 +60,10 @@ data class LobbyUiState(
     val canStart: Boolean = false,
     val isLocalReady: Boolean = false,
     val statusNotice: String? = null,
-    val hostDisconnected: Boolean = false
+    val hostDisconnected: Boolean = false,
+    val hostIp: String? = null,
+    val hostPort: Int? = null,
+    val joinDeepLinkUri: String? = null
 )
 
 data class AfkPromptState(

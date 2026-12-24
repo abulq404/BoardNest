@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -25,9 +28,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material3.AlertDialog
@@ -38,7 +44,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,7 +55,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -61,12 +71,15 @@ import com.example.multiplayer.protocol.LobbySeatDto
 import com.example.multiplayer.protocol.SeatRole
 import com.example.multiplayer.session.AvatarBitmapDecoder
 import com.example.multiplayer.session.LobbyUiState
+import com.example.multiplayer.transport.QrCodeUtil
+import com.example.ui.components.BnCardGradient
 import com.example.ui.components.GameArtworkIcon
 import com.example.ui.components.GoldOutlinedButton
 import com.example.ui.components.GoldPrimaryButton
 import com.example.ui.components.PlayerAvatar
 import com.example.ui.components.ScreenHeader
 import com.example.ui.components.SettingsGearButton
+import com.example.ui.components.cardTopHighlight
 import com.example.ui.theme.BnBackground
 import com.example.ui.theme.BnBorder
 import com.example.ui.theme.BnGold
@@ -77,6 +90,7 @@ import com.example.ui.theme.BnTextSecondary
 import com.example.ui.theme.SeatColors
 import com.example.ui.theme.SeatCoral
 import com.example.ui.theme.SeatEmerald
+import kotlinx.coroutines.delay
 
 @Composable
 fun LobbyScreen(
@@ -168,6 +182,17 @@ fun LobbyScreen(
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
+            }
+
+            val deepLink = lobby.joinDeepLinkUri
+            if (lobby.isHost && !deepLink.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                HostQrShareCard(
+                    deepLinkUri = deepLink,
+                    roomCode = lobby.roomCode,
+                    hostIp = lobby.hostIp,
+                    hostPort = lobby.hostPort,
+                )
             }
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -508,6 +533,121 @@ private fun RulesSection(
                     }
                 }
                 else -> Unit
+            }
+        }
+    }
+}
+
+@Composable
+private fun HostQrShareCard(
+    deepLinkUri: String,
+    roomCode: String,
+    hostIp: String?,
+    hostPort: Int?,
+) {
+    val context = LocalContext.current
+    var copied by remember { mutableStateOf(false) }
+    val qrBitmap = remember(deepLinkUri) {
+        QrCodeUtil.generateQrBitmap(deepLinkUri, sizePx = 420)
+    }
+
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1400L)
+            copied = false
+        }
+    }
+
+    val copyPayload = if (!hostIp.isNullOrBlank() && hostPort != null) {
+        "IP: $hostIp | Port: $hostPort | Room: $roomCode"
+    } else {
+        "Room: $roomCode"
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(BnCardGradient)
+            .cardTopHighlight(16.dp)
+            .border(1.dp, BnGold.copy(alpha = 0.40f), RoundedCornerShape(16.dp))
+            .padding(14.dp)
+            .testTag("lobby_qr_card"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = stringResource(R.string.nearby_join_qr_title),
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = BnGold,
+        )
+        if (qrBitmap != null) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.White)
+                    .padding(10.dp),
+            ) {
+                Image(
+                    bitmap = qrBitmap.asImageBitmap(),
+                    contentDescription = stringResource(R.string.nearby_join_qr_title),
+                    modifier = Modifier.size(164.dp),
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            SelectionContainer(modifier = Modifier.weight(1f)) {
+                Column {
+                    if (!hostIp.isNullOrBlank() && hostPort != null) {
+                        Text(
+                            text = stringResource(R.string.nearby_local_address_label, hostIp, hostPort),
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontWeight = FontWeight.Medium,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            color = BnTextPrimary,
+                        )
+                    }
+                    Text(
+                        text = stringResource(R.string.nearby_room_label, roomCode),
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = BnTextSecondary,
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Row(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(BnSurfaceElevated)
+                    .border(1.dp, BnGold.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                    .clickable {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        cm?.setPrimaryClip(ClipData.newPlainText("BoardNest Room", copyPayload))
+                        copied = true
+                    }
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .testTag("lobby_copy_address_btn"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Icon(
+                    imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                    contentDescription = null,
+                    tint = if (copied) SeatEmerald else BnGold,
+                    modifier = Modifier.size(15.dp),
+                )
+                Text(
+                    text = stringResource(if (copied) R.string.nearby_copied else R.string.nearby_copy),
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = if (copied) SeatEmerald else BnGold,
+                )
             }
         }
     }

@@ -55,6 +55,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -559,13 +560,20 @@ private fun DrawScope.drawLightWoodSholoBoard(
         )
     }
 
-    // Subtle inner wood bezel line
-    val inset = 5.dp.toPx()
+    // Layered beveled oak frame edge + faint inner cream highlight
+    val insetOuter = 2.dp.toPx()
     drawRect(
-        color = Color(0xFF5F3A19).copy(alpha = 0.24f),
-        topLeft = Offset(inset, inset),
-        size = Size(size.width - inset * 2f, size.height - inset * 2f),
-        style = Stroke(width = 1.2.dp.toPx()),
+        color = Color(0xFF2D1E10).copy(alpha = 0.50f),
+        topLeft = Offset(insetOuter, insetOuter),
+        size = Size(size.width - insetOuter * 2f, size.height - insetOuter * 2f),
+        style = Stroke(width = 3.dp.toPx()),
+    )
+    val insetInner = 5.5.dp.toPx()
+    drawRect(
+        color = Color(0xFFFFE6C2).copy(alpha = 0.22f),
+        topLeft = Offset(insetInner, insetInner),
+        size = Size(size.width - insetInner * 2f, size.height - insetInner * 2f),
+        style = Stroke(width = 1.dp.toPx()),
     )
 
     // 2. Razor-sharp cream-white topology lines (#F6F3EC, 3.dp) w/ subtle drop shadow
@@ -653,9 +661,10 @@ private fun DrawScope.drawLightWoodSholoBoard(
         )
     }
 
-    // 5. Legal move hints when Move hints is ON
+    // 5. Legal move hints + dotted preview guide lines for next available jump(s) when Move hints is ON
     val activeAccent = if (state.currentSeatIndex == bottomSeatIdx) BnGold else Color.White
     if (moveHints && selectedMoves.isNotEmpty()) {
+        val dashEffect = PathEffect.dashPathEffect(floatArrayOf(9.dp.toPx(), 6.dp.toPx()), 0f)
         selectedMoves.forEach { move ->
             when (move) {
                 is SholoGutiMove.Step -> {
@@ -674,14 +683,23 @@ private fun DrawScope.drawLightWoodSholoBoard(
                     )
                 }
                 is SholoGutiMove.Capture -> {
+                    val (fx, fy) = metrics.nodeCenter(move.from)
                     val (ox, oy) = metrics.nodeCenter(move.over)
+                    val (tx, ty) = metrics.nodeCenter(move.to)
+                    drawLine(
+                        color = Color.White.copy(alpha = 0.78f),
+                        start = Offset(fx, fy),
+                        end = Offset(tx, ty),
+                        strokeWidth = 2.6.dp.toPx(),
+                        cap = StrokeCap.Round,
+                        pathEffect = dashEffect,
+                    )
                     drawCircle(
                         color = TrailCaptureCross.copy(alpha = 0.85f),
                         radius = metrics.beadRadius * 1.24f,
                         center = Offset(ox, oy),
                         style = Stroke(width = 2.8.dp.toPx()),
                     )
-                    val (tx, ty) = metrics.nodeCenter(move.to)
                     val isPreview = previewNodeId == move.to
                     drawCircle(
                         color = TrailLuminous.copy(alpha = if (isPreview) 0.58f else 0.34f),
@@ -880,13 +898,20 @@ private fun DrawScope.drawDiscBead(
     colorBlindMark: String?,
     textMeasurer: TextMeasurer,
 ) {
-    val drawCenter = Offset(center.x, center.y - liftPx)
+    val beadScale = if (isSelected) 1.12f else 1f
+    val visualR = radius * beadScale
+    val selectLift = if (isSelected) 3.5.dp.toPx() else 0f
+    val drawCenter = Offset(center.x, center.y - liftPx - selectLift)
 
-    // Soft ground contact shadow that shrinks when jumping
-    val shadowScale = (1f - liftPx / 52f).coerceIn(0.6f, 1f)
+    // Soft ground contact shadow that deepens when selected and shrinks when jumping
+    val shadowScale = ((1f - liftPx / 52f) * (if (isSelected) 1.14f else 1f)).coerceIn(0.6f, 1.18f)
+    val shadowAlpha = if (isSelected) 0.44f else 0.34f * (1f - liftPx / 52f).coerceIn(0.55f, 1f)
     drawOval(
-        color = Color.Black.copy(alpha = 0.34f * shadowScale),
-        topLeft = Offset(center.x - radius * 0.90f * shadowScale, center.y - radius * 0.46f + 2.5.dp.toPx()),
+        color = Color.Black.copy(alpha = shadowAlpha),
+        topLeft = Offset(
+            center.x - radius * 0.90f * shadowScale,
+            center.y - radius * 0.46f + (if (isSelected) 4.5.dp.toPx() else 2.5.dp.toPx()),
+        ),
         size = Size(radius * 1.80f * shadowScale, radius * 1.50f * shadowScale),
     )
 
@@ -894,12 +919,12 @@ private fun DrawScope.drawDiscBead(
         val ringCol = if (isObsidian) BnGold else Color.White
         drawCircle(
             color = ringCol.copy(alpha = 0.30f),
-            radius = radius * (if (isSelected) 1.32f * pulseScale else 1.24f),
+            radius = visualR * (if (isSelected) 1.26f * pulseScale else 1.24f),
             center = drawCenter,
         )
         drawCircle(
             color = ringCol,
-            radius = radius * 1.24f,
+            radius = visualR * 1.18f,
             center = drawCenter,
             style = Stroke(width = 2.6.dp.toPx()),
         )
@@ -907,23 +932,23 @@ private fun DrawScope.drawDiscBead(
 
     // Outer bevel rim
     val rimColor = if (isObsidian) Color(0xFF0A0D11) else Color(0xFF7D7161)
-    drawCircle(color = rimColor, radius = radius * 1.03f, center = drawCenter)
+    drawCircle(color = rimColor, radius = visualR * 1.03f, center = drawCenter)
 
     // Radial-lit glossy 3D bevelled disc body
     val bodyBrush = if (isObsidian) {
         Brush.radialGradient(
             colors = listOf(ObsidianLight, ObsidianMid, ObsidianDark),
-            center = Offset(drawCenter.x - radius * 0.28f, drawCenter.y - radius * 0.30f),
-            radius = radius * 1.45f,
+            center = Offset(drawCenter.x - visualR * 0.28f, drawCenter.y - visualR * 0.30f),
+            radius = visualR * 1.45f,
         )
     } else {
         Brush.radialGradient(
             colors = listOf(IvoryLight, IvoryMid, IvoryDark),
-            center = Offset(drawCenter.x - radius * 0.28f, drawCenter.y - radius * 0.30f),
-            radius = radius * 1.45f,
+            center = Offset(drawCenter.x - visualR * 0.28f, drawCenter.y - visualR * 0.30f),
+            radius = visualR * 1.45f,
         )
     }
-    drawCircle(brush = bodyBrush, radius = radius, center = drawCenter)
+    drawCircle(brush = bodyBrush, radius = visualR, center = drawCenter)
 
     // Concentric metallic inner groove ring
     drawCircle(
