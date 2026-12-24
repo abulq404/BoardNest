@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.bluetooth.BluetoothAdapter
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -38,7 +39,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -50,9 +50,12 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.LocationOff
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Wifi
@@ -82,7 +85,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -98,13 +101,13 @@ import com.example.data.PlayerProfile
 import com.example.multiplayer.session.NearbyPhase
 import com.example.multiplayer.session.NearbyTab
 import com.example.multiplayer.session.NearbyUiState
+import com.example.multiplayer.transport.BluetoothDeviceFilter
 import com.example.multiplayer.transport.DiscoveredRoom
 import com.example.multiplayer.transport.ErrorAction
 import com.example.multiplayer.transport.NearbyPermissionHelper
 import com.example.multiplayer.transport.PairedBluetoothDeviceInfo
 import com.example.ui.components.BnCardGradient
 import com.example.ui.components.GameArtworkIcon
-import com.example.ui.components.GoldOutlinedButton
 import com.example.ui.components.GoldPrimaryButton
 import com.example.ui.components.PlayerAvatar
 import com.example.ui.components.ScreenHeader
@@ -135,9 +138,10 @@ fun NearbyScreen(
     onHostRoom: () -> Unit,
     onJoinRoom: (DiscoveredRoom) -> Unit,
     onSwitchGameForRoom: (String) -> Unit,
-    onConnectManualIp: (String, String, String) -> Boolean,
+    onSubmitJoinCode: (String) -> String?,
     onImportQrPhoto: (Uri) -> Boolean,
     onConnectPairedBluetooth: (PairedBluetoothDeviceInfo) -> Unit,
+    onFindUnpairedPhones: () -> Unit,
     onSwitchToClassicBluetooth: () -> Unit,
     onRefreshPairedDevices: () -> Unit,
     onCancelConnect: () -> Unit,
@@ -161,13 +165,10 @@ fun NearbyScreen(
     var wifiEnabled by remember { mutableStateOf(NearbyPermissionHelper.isWifiEnabled(context)) }
     var locationEnabled by remember { mutableStateOf(NearbyPermissionHelper.isLocationEnabled(context)) }
 
-    var manualIpExpanded by remember { mutableStateOf(false) }
-    var manualIp by remember { mutableStateOf("") }
-    var manualPort by remember { mutableStateOf("47820") }
-    var manualRoom by remember { mutableStateOf("") }
-    var manualError by remember { mutableStateOf<String?>(null) }
+    var codeEntryExpanded by remember { mutableStateOf(false) }
+    var codeInput by remember { mutableStateOf("") }
+    var codeError by remember { mutableStateOf<String?>(null) }
 
-    val manualInvalidText = stringResource(R.string.nearby_manual_invalid)
     val qrNotFoundText = stringResource(R.string.nearby_qr_not_found)
 
     val refreshPreflight: () -> Unit = {
@@ -178,7 +179,6 @@ fun NearbyScreen(
         if (matchMode == MatchMode.BLUETOOTH) onRefreshPairedDevices()
     }
 
-    // Auto-refresh preflight checks on resume and on system radio/GPS broadcasts.
     DisposableEffect(lifecycleOwner, context, matchMode) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -214,8 +214,16 @@ fun NearbyScreen(
     ) { uri ->
         if (uri != null) {
             val ok = onImportQrPhoto(uri)
-            manualError = if (ok) null else qrNotFoundText
+            codeError = if (ok) null else qrNotFoundText
+            if (!ok) codeEntryExpanded = true
         }
+    }
+
+    val discoverableLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        // Proceed with hosting regardless of discoverability choice (paired phones still work).
+        onHostRoom()
     }
 
     val permLauncher = rememberLauncherForActivityResult(
@@ -232,14 +240,27 @@ fun NearbyScreen(
         }
     }
 
-    val radioReady = if (matchMode == MatchMode.BLUETOOTH) btEnabled else wifiEnabled
-    val needsLocationHint = !locationEnabled && !state.usingLocalWifiFallback && !state.usingClassicBluetoothFallback
+    val locationPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {
+        refreshPreflight()
+        if (state.selectedTab == NearbyTab.JOIN) onStartScan()
+    }
+
+    val primaryRadioReady = if (matchMode == MatchMode.BLUETOOTH) btEnabled else wifiEnabled
+    // Classic Bluetooth RFCOMM doesn't need Location ON on Android 12+!
+    val showLocationWarning = !locationEnabled &&
+        matchMode == MatchMode.SAME_WIFI &&
+        android.os.Build.VERSION.SDK_INT <= android.os.Build.VERSION_CODES.S_V2
 
     LaunchedEffect(matchMode, gameId, state.selectedTab) {
         refreshPreflight()
-        if (missingPermissions.isEmpty() && radioReady && state.selectedTab == NearbyTab.JOIN &&
-            state.phase == NearbyPhase.IDLE
-        ) {
+        val hasDirectReady = if (matchMode == MatchMode.BLUETOOTH) {
+            NearbyPermissionHelper.hasClassicBluetoothPermissions(context) && btEnabled
+        } else {
+            missingPermissions.isEmpty() && wifiEnabled
+        }
+        if (hasDirectReady && state.selectedTab == NearbyTab.JOIN && state.phase == NearbyPhase.IDLE) {
             onStartScan()
         }
     }
@@ -266,6 +287,9 @@ fun NearbyScreen(
             }
             ErrorAction.OPEN_LOCATION_SETTINGS -> runCatching {
                 context.startActivity(NearbyPermissionHelper.openLocationSettingsIntent())
+            }
+            ErrorAction.REQUEST_LOCATION_PERMISSION -> {
+                locationPermLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
             }
             ErrorAction.TRY_LOCAL_WIFI -> onStartScan()
             ErrorAction.TRY_CLASSIC_BT -> onSwitchToClassicBluetooth()
@@ -360,11 +384,12 @@ fun NearbyScreen(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Live Pre-flight Status Bar
+            // Live Pre-flight Status Bar (includes Wi-Fi pill for full visibility)
             PreflightStatusBar(
+                matchMode = matchMode,
                 permissionsReady = missingPermissions.isEmpty(),
-                radioIsBluetooth = matchMode == MatchMode.BLUETOOTH,
-                radioReady = radioReady,
+                btReady = btEnabled,
+                wifiReady = wifiEnabled,
                 locationReady = locationEnabled,
                 onTapPermissions = {
                     if (permissionDeniedForever && askedOnce) {
@@ -375,13 +400,15 @@ fun NearbyScreen(
                         permLauncher.launch(missingPermissions.toTypedArray())
                     }
                 },
-                onTapRadio = {
-                    val intent = if (matchMode == MatchMode.BLUETOOTH) {
-                        NearbyPermissionHelper.openBluetoothSettingsIntent()
-                    } else {
-                        NearbyPermissionHelper.openWifiPanelIntent()
+                onTapBluetooth = {
+                    runCatching {
+                        context.startActivity(NearbyPermissionHelper.openBluetoothSettingsIntent())
                     }
-                    runCatching { context.startActivity(intent) }
+                },
+                onTapWifi = {
+                    runCatching {
+                        context.startActivity(NearbyPermissionHelper.openWifiPanelIntent())
+                    }
                 },
                 onTapLocation = {
                     runCatching {
@@ -409,7 +436,7 @@ fun NearbyScreen(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = stringResource(R.string.nearby_wifi_tip),
+                        text = stringResource(R.string.nearby_wifi_direct_tip),
                         style = MaterialTheme.typography.bodySmall,
                         color = BnTextSecondary,
                         maxLines = 1,
@@ -418,18 +445,22 @@ fun NearbyScreen(
                 }
             }
 
-            if (state.usingLocalWifiFallback) {
+            if (state.noticeMessage != null) {
                 Spacer(modifier = Modifier.height(8.dp))
                 NoticePill(
-                    icon = Icons.Rounded.Wifi,
-                    text = stringResource(R.string.nearby_local_wifi_notice),
+                    icon = if (matchMode == MatchMode.BLUETOOTH) Icons.Rounded.Bluetooth else Icons.Rounded.Wifi,
+                    text = state.noticeMessage,
                 )
             }
 
             Spacer(modifier = Modifier.height(14.dp))
 
+            val btDirectReady = matchMode == MatchMode.BLUETOOTH &&
+                NearbyPermissionHelper.hasClassicBluetoothPermissions(context)
+            val permsGateBlocked = missingPermissions.isNotEmpty() && !btDirectReady
+
             when {
-                missingPermissions.isNotEmpty() -> {
+                permsGateBlocked -> {
                     NearbyStateCard(
                         icon = Icons.Rounded.Security,
                         title = stringResource(R.string.nearby_permission_title),
@@ -459,7 +490,7 @@ fun NearbyScreen(
                     )
                 }
 
-                !radioReady -> {
+                !primaryRadioReady -> {
                     val isBt = matchMode == MatchMode.BLUETOOTH
                     NearbyStateCard(
                         icon = if (isBt) Icons.Rounded.BluetoothDisabled else Icons.Rounded.WifiOff,
@@ -532,12 +563,16 @@ fun NearbyScreen(
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = stringResource(R.string.nearby_host_explainer),
+                            text = if (matchMode == MatchMode.BLUETOOTH) {
+                                stringResource(R.string.nearby_bt_host_tip)
+                            } else {
+                                stringResource(R.string.nearby_host_explainer)
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = BnTextSecondary,
                             textAlign = TextAlign.Center,
                         )
-                        if (needsLocationHint) {
+                        if (showLocationWarning) {
                             Spacer(modifier = Modifier.height(10.dp))
                             LocationWarningRow(
                                 onEnable = {
@@ -550,24 +585,24 @@ fun NearbyScreen(
                         Spacer(modifier = Modifier.height(18.dp))
                         GoldPrimaryButton(
                             label = stringResource(R.string.nearby_host_game),
-                            onClick = onHostRoom,
+                            onClick = {
+                                if (matchMode == MatchMode.BLUETOOTH) {
+                                    val launched = runCatching {
+                                        discoverableLauncher.launch(NearbyPermissionHelper.requestDiscoverableIntent(120))
+                                    }.isSuccess
+                                    if (!launched) onHostRoom()
+                                } else {
+                                    onHostRoom()
+                                }
+                            },
                             modifier = Modifier.testTag("nearby_host_button"),
                         )
-                        if (matchMode == MatchMode.BLUETOOTH && !state.usingClassicBluetoothFallback) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            TextButton(
-                                onClick = onSwitchToClassicBluetooth,
-                                modifier = Modifier.testTag("nearby_try_classic_bt"),
-                            ) {
-                                Text(stringResource(R.string.nearby_try_classic_bt), color = BnGold)
-                            }
-                        }
                     }
                 }
 
                 else -> {
                     // JOIN TAB
-                    if (needsLocationHint) {
+                    if (showLocationWarning) {
                         LocationWarningRow(
                             onEnable = {
                                 runCatching {
@@ -578,7 +613,10 @@ fun NearbyScreen(
                         Spacer(modifier = Modifier.height(10.dp))
                     }
 
-                    RadarGraphic(animate = !reducedMotion && state.phase == NearbyPhase.SCANNING)
+                    RadarGraphic(
+                        animate = !reducedMotion &&
+                            (state.phase == NearbyPhase.SCANNING || state.isDiscoveringUnpairedBt),
+                    )
                     Spacer(modifier = Modifier.height(8.dp))
 
                     if (state.errorMessage != null) {
@@ -590,6 +628,95 @@ fun NearbyScreen(
                         Spacer(modifier = Modifier.height(10.dp))
                     }
 
+                    if (matchMode == MatchMode.SAME_WIFI) {
+                        // Compact 2-button quick bar: Scan QR | Enter code
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            QuickJoinActionPill(
+                                icon = Icons.Rounded.QrCodeScanner,
+                                label = stringResource(R.string.nearby_scan_qr_btn),
+                                highlighted = false,
+                                onClick = {
+                                    qrPicker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                modifier = Modifier.weight(1f).testTag("nearby_import_qr_btn"),
+                            )
+                            QuickJoinActionPill(
+                                icon = Icons.Rounded.Keyboard,
+                                label = stringResource(R.string.nearby_enter_code_btn),
+                                highlighted = codeEntryExpanded,
+                                onClick = { codeEntryExpanded = !codeEntryExpanded },
+                                modifier = Modifier.weight(1f).testTag("nearby_manual_ip_toggle"),
+                            )
+                        }
+
+                        AnimatedVisibility(visible = codeEntryExpanded) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 10.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(BnSurface)
+                                    .border(1.dp, BnBorder, RoundedCornerShape(14.dp))
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    OutlinedTextField(
+                                        value = codeInput,
+                                        onValueChange = {
+                                            codeInput = it.take(18)
+                                            codeError = null
+                                        },
+                                        singleLine = true,
+                                        label = { Text(stringResource(R.string.nearby_code_input_label)) },
+                                        placeholder = {
+                                            Text(
+                                                text = stringResource(R.string.nearby_code_input_hint),
+                                                fontSize = 11.sp,
+                                                maxLines = 1,
+                                            )
+                                        },
+                                        keyboardOptions = KeyboardOptions(
+                                            capitalization = KeyboardCapitalization.Characters
+                                        ),
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedTextColor = BnTextPrimary,
+                                            unfocusedTextColor = BnTextPrimary,
+                                            focusedBorderColor = BnGold,
+                                            unfocusedBorderColor = BnBorder,
+                                        ),
+                                        modifier = Modifier.weight(1.9f).testTag("nearby_code_input"),
+                                    )
+                                    GoldPrimaryButton(
+                                        label = stringResource(R.string.nearby_code_join_btn),
+                                        onClick = {
+                                            val err = onSubmitJoinCode(codeInput)
+                                            codeError = err
+                                        },
+                                        modifier = Modifier.weight(1f).testTag("nearby_code_join_btn"),
+                                    )
+                                }
+                                if (codeError != null) {
+                                    Text(
+                                        text = codeError!!,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = SeatCoral,
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+                    }
+
                     if (state.rooms.isNotEmpty()) {
                         state.rooms.forEach { room ->
                             DiscoveredRoomCard(
@@ -599,7 +726,7 @@ fun NearbyScreen(
                             )
                             Spacer(modifier = Modifier.height(10.dp))
                         }
-                    } else if (state.scanTimedOut || state.phase == NearbyPhase.EMPTY_SCAN) {
+                    } else if (matchMode == MatchMode.SAME_WIFI && (state.scanTimedOut || state.phase == NearbyPhase.EMPTY_SCAN)) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -630,74 +757,31 @@ fun NearbyScreen(
                                 Text(stringResource(R.string.nearby_scan_again), color = BnGold)
                             }
                         }
-                    } else {
+                    } else if (matchMode == MatchMode.SAME_WIFI) {
                         Text(
-                            text = stringResource(R.string.nearby_scanning),
+                            text = if (state.pendingJoinRoomCode != null) {
+                                "Looking for Room ${state.pendingJoinRoomCode}..."
+                            } else {
+                                stringResource(R.string.nearby_scanning)
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = BnTextSecondary,
                         )
                     }
 
-                    if (matchMode == MatchMode.BLUETOOTH && state.showClassicBtHint && !state.usingClassicBluetoothFallback) {
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(BnSurfaceElevated)
-                                .border(1.dp, BnGold.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
-                                .padding(14.dp),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.nearby_classic_bt_banner),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = BnTextPrimary,
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            TextButton(
-                                onClick = onSwitchToClassicBluetooth,
-                                modifier = Modifier.testTag("nearby_switch_classic_bt"),
-                            ) {
-                                Text(stringResource(R.string.nearby_try_classic_bt), color = BnGold)
-                            }
-                        }
-                    }
-
-                    if (matchMode == MatchMode.SAME_WIFI) {
-                        Spacer(modifier = Modifier.height(14.dp))
-                        ManualIpJoinSection(
-                            expanded = manualIpExpanded,
-                            ip = manualIp,
-                            port = manualPort,
-                            roomCode = manualRoom,
-                            errorText = manualError,
-                            onToggleExpanded = { manualIpExpanded = !manualIpExpanded },
-                            onIpChange = { manualIp = it; manualError = null },
-                            onPortChange = { manualPort = it.filter(Char::isDigit).take(5); manualError = null },
-                            onRoomChange = { manualRoom = it.uppercase().take(6); manualError = null },
-                            onConnect = {
-                                val ok = onConnectManualIp(manualIp, manualPort, manualRoom)
-                                manualError = if (ok) null else manualInvalidText
-                            },
-                            onImportQr = {
-                                qrPicker.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
-                            },
-                        )
-                    }
-
                     if (matchMode == MatchMode.BLUETOOTH) {
-                        Spacer(modifier = Modifier.height(14.dp))
-                        PairedBluetoothSection(
+                        Spacer(modifier = Modifier.height(4.dp))
+                        BluetoothPhonesSection(
                             devices = state.pairedDevices,
+                            isScanningUnpaired = state.isDiscoveringUnpairedBt,
                             onConnectDevice = onConnectPairedBluetooth,
+                            onFindUnpairedPhones = onFindUnpairedPhones,
                         )
                     }
                 }
             }
 
-            if (BuildConfig.DEBUG && !state.playServicesAvailable) {
+            if (BuildConfig.DEBUG && !state.playServicesAvailable && matchMode == MatchMode.SAME_WIFI) {
                 Spacer(modifier = Modifier.height(14.dp))
                 TextButton(
                     onClick = onOpenDebugPreviewLobby,
@@ -709,23 +793,8 @@ fun NearbyScreen(
                     )
                 }
             }
-        }
 
-        if (state.selectedTab == NearbyTab.JOIN) {
-            Spacer(modifier = Modifier.height(10.dp))
-            Column(modifier = Modifier.widthIn(max = 520.dp)) {
-                GoldOutlinedButton(
-                    label = stringResource(R.string.nearby_host_game),
-                    onClick = {
-                        if (missingPermissions.isNotEmpty()) {
-                            permLauncher.launch(missingPermissions.toTypedArray())
-                        } else {
-                            onHostRoom()
-                        }
-                    },
-                    modifier = Modifier.testTag("nearby_host_button"),
-                )
-            }
+            Spacer(modifier = Modifier.height(16.dp))
         }
     }
 
@@ -800,40 +869,93 @@ private fun TabPill(
 }
 
 @Composable
+private fun QuickJoinActionPill(
+    icon: ImageVector,
+    label: String,
+    highlighted: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val borderColor = if (highlighted) BnGold else BnBorder
+    val bgColor = if (highlighted) BnGold.copy(alpha = 0.14f) else BnSurface
+    Row(
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(12.dp))
+            .background(bgColor)
+            .border(1.dp, borderColor, RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = BnGold,
+            modifier = Modifier.size(18.dp),
+        )
+        Spacer(modifier = Modifier.width(7.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = BnTextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
 private fun PreflightStatusBar(
+    matchMode: MatchMode,
     permissionsReady: Boolean,
-    radioIsBluetooth: Boolean,
-    radioReady: Boolean,
+    btReady: Boolean,
+    wifiReady: Boolean,
     locationReady: Boolean,
     onTapPermissions: () -> Unit,
-    onTapRadio: () -> Unit,
+    onTapBluetooth: () -> Unit,
+    onTapWifi: () -> Unit,
     onTapLocation: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        StatusChip(
-            icon = Icons.Rounded.Security,
-            label = stringResource(R.string.nearby_preflight_permissions),
-            ok = permissionsReady,
-            onClick = onTapPermissions,
-            modifier = Modifier.weight(1f),
-        )
-        StatusChip(
-            icon = if (radioIsBluetooth) Icons.Rounded.Bluetooth else Icons.Rounded.Wifi,
-            label = stringResource(if (radioIsBluetooth) R.string.nearby_preflight_bluetooth else R.string.nearby_preflight_wifi),
-            ok = radioReady,
-            onClick = onTapRadio,
-            modifier = Modifier.weight(1f),
-        )
-        StatusChip(
-            icon = if (locationReady) Icons.Rounded.LocationOn else Icons.Rounded.LocationOff,
-            label = stringResource(R.string.nearby_preflight_location),
-            ok = locationReady,
-            onClick = onTapLocation,
-            modifier = Modifier.weight(1f),
-        )
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            StatusChip(
+                icon = Icons.Rounded.Security,
+                label = stringResource(R.string.nearby_preflight_permissions),
+                ok = permissionsReady,
+                onClick = onTapPermissions,
+                modifier = Modifier.weight(1f),
+            )
+            if (matchMode == MatchMode.BLUETOOTH) {
+                StatusChip(
+                    icon = Icons.Rounded.Bluetooth,
+                    label = stringResource(R.string.nearby_preflight_bluetooth),
+                    ok = btReady,
+                    onClick = onTapBluetooth,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            StatusChip(
+                icon = Icons.Rounded.Wifi,
+                label = stringResource(R.string.nearby_preflight_wifi),
+                ok = wifiReady,
+                onClick = onTapWifi,
+                modifier = Modifier.weight(1f),
+            )
+            if (matchMode == MatchMode.SAME_WIFI) {
+                StatusChip(
+                    icon = if (locationReady) Icons.Rounded.LocationOn else Icons.Rounded.LocationOff,
+                    label = stringResource(R.string.nearby_preflight_location),
+                    ok = locationReady,
+                    onClick = onTapLocation,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
     }
 }
 
@@ -936,6 +1058,7 @@ private fun ActionableErrorBanner(
         ErrorAction.OPEN_BLUETOOTH_SETTINGS -> stringResource(R.string.nearby_turn_on_bt)
         ErrorAction.OPEN_WIFI_SETTINGS -> stringResource(R.string.nearby_turn_on_wifi)
         ErrorAction.OPEN_LOCATION_SETTINGS -> stringResource(R.string.nearby_turn_on_location)
+        ErrorAction.REQUEST_LOCATION_PERMISSION -> stringResource(R.string.nearby_allow)
         ErrorAction.TRY_LOCAL_WIFI -> stringResource(R.string.nearby_retry)
         ErrorAction.TRY_CLASSIC_BT -> stringResource(R.string.nearby_try_classic_bt)
         ErrorAction.NONE -> null
@@ -973,144 +1096,17 @@ private fun ActionableErrorBanner(
 }
 
 @Composable
-private fun ManualIpJoinSection(
-    expanded: Boolean,
-    ip: String,
-    port: String,
-    roomCode: String,
-    errorText: String?,
-    onToggleExpanded: () -> Unit,
-    onIpChange: (String) -> Unit,
-    onPortChange: (String) -> Unit,
-    onRoomChange: (String) -> Unit,
-    onConnect: () -> Unit,
-    onImportQr: () -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(BnSurface)
-            .border(1.dp, BnBorder, RoundedCornerShape(14.dp)),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .minimumInteractiveComponentSize()
-                .clickable(onClick = onToggleExpanded)
-                .padding(horizontal = 14.dp, vertical = 12.dp)
-                .testTag("nearby_manual_ip_toggle"),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.QrCodeScanner,
-                contentDescription = null,
-                tint = BnGold,
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(modifier = Modifier.width(10.dp))
-            Text(
-                text = stringResource(R.string.nearby_manual_ip_title),
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = BnTextPrimary,
-                modifier = Modifier.weight(1f),
-            )
-            Icon(
-                imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                contentDescription = null,
-                tint = BnTextSecondary,
-            )
-        }
-        AnimatedVisibility(visible = expanded) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = ip,
-                        onValueChange = onIpChange,
-                        singleLine = true,
-                        label = { Text(stringResource(R.string.nearby_manual_ip_hint)) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = BnTextPrimary,
-                            unfocusedTextColor = BnTextPrimary,
-                            focusedBorderColor = BnGold,
-                            unfocusedBorderColor = BnBorder,
-                        ),
-                        modifier = Modifier.weight(1.7f).testTag("nearby_manual_ip_input"),
-                    )
-                    OutlinedTextField(
-                        value = port,
-                        onValueChange = onPortChange,
-                        singleLine = true,
-                        label = { Text(stringResource(R.string.nearby_manual_port_hint)) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = BnTextPrimary,
-                            unfocusedTextColor = BnTextPrimary,
-                            focusedBorderColor = BnGold,
-                            unfocusedBorderColor = BnBorder,
-                        ),
-                        modifier = Modifier.weight(1f).testTag("nearby_manual_port_input"),
-                    )
-                }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    OutlinedTextField(
-                        value = roomCode,
-                        onValueChange = onRoomChange,
-                        singleLine = true,
-                        label = { Text(stringResource(R.string.nearby_manual_room_hint)) },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = BnTextPrimary,
-                            unfocusedTextColor = BnTextPrimary,
-                            focusedBorderColor = BnGold,
-                            unfocusedBorderColor = BnBorder,
-                        ),
-                        modifier = Modifier.weight(1f).testTag("nearby_manual_room_input"),
-                    )
-                    GoldPrimaryButton(
-                        label = stringResource(R.string.nearby_manual_connect),
-                        onClick = onConnect,
-                        modifier = Modifier.weight(1f).testTag("nearby_manual_connect_btn"),
-                    )
-                }
-                TextButton(
-                    onClick = onImportQr,
-                    modifier = Modifier.align(Alignment.Start).testTag("nearby_import_qr_btn"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.QrCodeScanner,
-                        contentDescription = null,
-                        tint = BnGold,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(stringResource(R.string.nearby_import_qr), color = BnGold)
-                }
-                if (errorText != null) {
-                    Text(
-                        text = errorText,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = SeatCoral,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PairedBluetoothSection(
+private fun BluetoothPhonesSection(
     devices: List<PairedBluetoothDeviceInfo>,
+    isScanningUnpaired: Boolean,
     onConnectDevice: (PairedBluetoothDeviceInfo) -> Unit,
+    onFindUnpairedPhones: () -> Unit,
 ) {
+    var showOtherDevices by remember { mutableStateOf(false) }
+    val (phones, others) = remember(devices) {
+        BluetoothDeviceFilter.partitionDevices(devices)
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1119,54 +1115,135 @@ private fun PairedBluetoothSection(
             .border(1.dp, BnBorder, RoundedCornerShape(14.dp))
             .padding(14.dp),
     ) {
-        Text(
-            text = stringResource(R.string.nearby_paired_devices),
-            style = MaterialTheme.typography.labelLarge,
-            color = BnTextSecondary,
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        if (devices.isEmpty()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
             Text(
-                text = stringResource(R.string.nearby_paired_empty),
+                text = stringResource(R.string.nearby_paired_phones),
+                style = MaterialTheme.typography.labelLarge,
+                color = BnTextSecondary,
+            )
+            Row(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(BnSurfaceElevated)
+                    .border(1.dp, BnGold.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                    .clickable(enabled = !isScanningUnpaired, onClick = onFindUnpairedPhones)
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                    .testTag("nearby_find_unpaired_btn"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Radar,
+                    contentDescription = null,
+                    tint = BnGold,
+                    modifier = Modifier.size(14.dp),
+                )
+                Spacer(modifier = Modifier.width(5.dp))
+                Text(
+                    text = stringResource(
+                        if (isScanningUnpaired) R.string.nearby_scanning_phones
+                        else R.string.nearby_find_unpaired_phones
+                    ),
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = BnGold,
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        if (phones.isEmpty()) {
+            Text(
+                text = stringResource(R.string.nearby_paired_phones_empty),
                 style = MaterialTheme.typography.bodySmall,
                 color = BnTextSecondary,
             )
         } else {
-            devices.forEach { dev ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(BnSurfaceElevated)
-                        .clickable { onConnectDevice(dev) }
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Bluetooth,
-                        contentDescription = null,
-                        tint = BnGold,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text(
-                        text = dev.name,
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                        color = BnTextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        text = stringResource(R.string.nearby_join),
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                        color = BnGold,
-                    )
-                }
+            phones.forEach { dev ->
+                BluetoothDeviceRow(dev = dev, isPhone = true, onClick = { onConnectDevice(dev) })
                 Spacer(modifier = Modifier.height(6.dp))
             }
         }
+
+        if (others.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { showOtherDevices = !showOtherDevices }
+                    .padding(vertical = 6.dp)
+                    .testTag("nearby_toggle_other_bt"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                Text(
+                    text = if (showOtherDevices) {
+                        stringResource(R.string.nearby_hide_other_devices)
+                    } else {
+                        stringResource(R.string.nearby_show_other_devices, others.size)
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = BnTextSecondary,
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Icon(
+                    imageVector = if (showOtherDevices) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = null,
+                    tint = BnTextSecondary,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            AnimatedVisibility(visible = showOtherDevices) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    others.forEach { dev ->
+                        BluetoothDeviceRow(dev = dev, isPhone = false, onClick = { onConnectDevice(dev) })
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BluetoothDeviceRow(
+    dev: PairedBluetoothDeviceInfo,
+    isPhone: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(10.dp))
+            .background(BnSurfaceElevated)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = if (isPhone) Icons.Rounded.PhoneAndroid else Icons.Rounded.Bluetooth,
+            contentDescription = null,
+            tint = if (isPhone) BnGold else BnTextSecondary,
+            modifier = Modifier.size(18.dp),
+        )
+        Spacer(modifier = Modifier.width(10.dp))
+        Text(
+            text = dev.name,
+            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+            color = if (isPhone) BnTextPrimary else BnTextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = stringResource(R.string.nearby_join),
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+            color = BnGold,
+        )
     }
 }
 
@@ -1189,7 +1266,7 @@ private fun RadarGraphic(animate: Boolean) {
 
     Canvas(
         modifier = Modifier
-            .size(144.dp)
+            .size(136.dp)
             .testTag("nearby_radar"),
     ) {
         val center = Offset(size.width / 2f, size.height / 2f)

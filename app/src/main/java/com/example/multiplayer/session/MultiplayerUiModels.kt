@@ -42,7 +42,9 @@ data class NearbyUiState(
     val usingClassicBluetoothFallback: Boolean = false,
     val playServicesAvailable: Boolean = true,
     val scanTimedOut: Boolean = false,
-    val showClassicBtHint: Boolean = false
+    val showClassicBtHint: Boolean = false,
+    val isDiscoveringUnpairedBt: Boolean = false,
+    val pendingJoinRoomCode: String? = null
 )
 
 data class LobbyUiState(
@@ -63,7 +65,8 @@ data class LobbyUiState(
     val hostDisconnected: Boolean = false,
     val hostIp: String? = null,
     val hostPort: Int? = null,
-    val joinDeepLinkUri: String? = null
+    val joinDeepLinkUri: String? = null,
+    val secretJoinCode: String? = null
 )
 
 data class AfkPromptState(

@@ -553,14 +553,38 @@ class BoardNestViewModel(application: Application) : AndroidViewModel(applicatio
         )
     }
 
+    private var activeBtTransport: BluetoothRfcommTransport? = null
+    private var btDevicesJob: kotlinx.coroutines.Job? = null
+    private var btScanningJob: kotlinx.coroutines.Job? = null
+
+    private fun observeBluetoothTransport(bt: BluetoothRfcommTransport?) {
+        btDevicesJob?.cancel()
+        btScanningJob?.cancel()
+        activeBtTransport = bt
+        if (bt == null) {
+            multiplayerSession.setDiscoveringUnpairedBt(false)
+            return
+        }
+        btDevicesJob = viewModelScope.launch {
+            bt.discoveredDevices.collect { devices ->
+                multiplayerSession.updatePairedDevices(devices)
+            }
+        }
+        btScanningJob = viewModelScope.launch {
+            bt.isDiscoveringUnpaired.collect { scanning ->
+                multiplayerSession.setDiscoveringUnpairedBt(scanning)
+            }
+        }
+    }
+
     fun openNearbySession(initialTab: NearbyTab = NearbyTab.JOIN) {
         val cfg = _setup.value
         val app = getApplication<Application>()
         val hasPlayServices = NearbyPermissionHelper.isPlayServicesAvailable(app)
         val useLanFallbackOnly = cfg.selectedMode == MatchMode.SAME_WIFI && !hasPlayServices
+        // Use Classic Bluetooth RFCOMM as the PRIMARY rock-solid Bluetooth engine (no 8029, no GPS on API 31+)
         val transport = when {
-            cfg.selectedMode == MatchMode.BLUETOOTH && !hasPlayServices -> BluetoothRfcommTransport(app)
-            cfg.selectedMode == MatchMode.BLUETOOTH -> NearbyConnectionsTransport(app, TransportType.BLUETOOTH_P2P)
+            cfg.selectedMode == MatchMode.BLUETOOTH -> BluetoothRfcommTransport(app)
             useLanFallbackOnly -> LocalLanTransport(app)
             else -> CompositeWifiTransport(app)
         }
@@ -575,6 +599,7 @@ class BoardNestViewModel(application: Application) : AndroidViewModel(applicatio
             usingClassicBluetoothFallback = usingClassicBt,
             initialTab = initialTab
         )
+        observeBluetoothTransport(transport as? BluetoothRfcommTransport)
         refreshPairedBluetoothDevices()
     }
 
@@ -593,6 +618,7 @@ class BoardNestViewModel(application: Application) : AndroidViewModel(applicatio
             usingClassicBluetoothFallback = true,
             initialTab = initialTab
         )
+        observeBluetoothTransport(transport)
         refreshPairedBluetoothDevices()
     }
 
@@ -600,6 +626,10 @@ class BoardNestViewModel(application: Application) : AndroidViewModel(applicatio
         val app = getApplication<Application>()
         val bonded = NearbyPermissionHelper.getBondedBluetoothDevices(app)
         multiplayerSession.updatePairedDevices(bonded)
+    }
+
+    fun findUnpairedBluetoothPhones() {
+        activeBtTransport?.startUnpairedPhoneDiscovery()
     }
 
     fun setNearbyTab(tab: NearbyTab) = multiplayerSession.setNearbyTab(tab)
@@ -611,15 +641,47 @@ class BoardNestViewModel(application: Application) : AndroidViewModel(applicatio
         startNearbyScan()
     }
 
+    /**
+     * Unified single-box join parser: accepts 4-digit Room Code, 8-char Crockford Secret Code,
+     * OR plain IPv4 address (uses fixed port 47821). Returns null on success, or error message.
+     */
+    fun submitJoinCodeOrIp(rawInput: String): String? {
+        val parsed = com.example.multiplayer.transport.JoinCodeCodec.parseJoinInput(rawInput)
+        return when (parsed) {
+            is com.example.multiplayer.transport.JoinCodeCodec.JoinInputResult.RoomCode -> {
+                multiplayerSession.matchOrWaitForRoomCode(parsed.code)
+                null
+            }
+            is com.example.multiplayer.transport.JoinCodeCodec.JoinInputResult.SecretCode -> {
+                multiplayerSession.connectDirectLan(
+                    ip = parsed.ip,
+                    port = com.example.multiplayer.transport.DiscoveryCodec.FIXED_GAME_PORT,
+                    targetRoomCode = "0000",
+                    targetGameId = _setup.value.selectedGame.name
+                )
+                null
+            }
+            is com.example.multiplayer.transport.JoinCodeCodec.JoinInputResult.DirectIp -> {
+                multiplayerSession.connectDirectLan(
+                    ip = parsed.ip,
+                    port = com.example.multiplayer.transport.DiscoveryCodec.FIXED_GAME_PORT,
+                    targetRoomCode = "0000",
+                    targetGameId = _setup.value.selectedGame.name
+                )
+                null
+            }
+            is com.example.multiplayer.transport.JoinCodeCodec.JoinInputResult.Invalid -> parsed.reason
+        }
+    }
+
     fun connectManualIp(ip: String, portText: String, roomCode: String): Boolean {
-        val port = portText.trim().toIntOrNull() ?: return false
+        val port = portText.trim().toIntOrNull() ?: com.example.multiplayer.transport.DiscoveryCodec.FIXED_GAME_PORT
         if (!JoinLinkParser.isValidIpv4(ip) || port !in 1..65535 || roomCode.isBlank()) return false
         multiplayerSession.connectDirectLan(ip.trim(), port, roomCode.trim(), _setup.value.selectedGame.name)
         return true
     }
 
     fun connectPairedBluetoothDevice(device: PairedBluetoothDeviceInfo) {
-        val app = getApplication<Application>()
         if (!nearbyState.value.usingClassicBluetoothFallback) {
             switchToClassicBluetooth(NearbyTab.JOIN)
         }
@@ -672,6 +734,7 @@ class BoardNestViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun leaveMultiplayerSession() {
+        observeBluetoothTransport(null)
         _mpSholoSelectedNode.value = null
         _mpChessSelectedSquare.value = null
         _mpChessPromotion.value = null

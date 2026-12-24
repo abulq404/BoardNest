@@ -96,7 +96,7 @@ class NearbyConnectionsTransport(
                 connectedPeers[endpointId] = name
                 _events.tryEmit(TransportEvent.PeerConnected(endpointId, name))
             } else {
-                val guidance = NearbyErrorMapper.map(code, isHosting = false)
+                val guidance = NearbyErrorMapper.map(code, isHosting = false, statusCodeName = ConnectionsStatusCodes.getStatusCodeString(code))
                 _events.tryEmit(
                     TransportEvent.Error(
                         message = guidance.message,
@@ -169,7 +169,7 @@ class NearbyConnectionsTransport(
                         options
                     ).addOnFailureListener { ex ->
                         val code = NearbyErrorMapper.extractStatusCode(ex)
-                        val guidance = NearbyErrorMapper.map(code, isHosting = true)
+                        val guidance = NearbyErrorMapper.map(code, isHosting = true, statusCodeName = ConnectionsStatusCodes.getStatusCodeString(code))
                         _events.tryEmit(
                             TransportEvent.Error(
                                 message = guidance.message,
@@ -214,7 +214,7 @@ class NearbyConnectionsTransport(
                         options
                     ).addOnFailureListener { ex ->
                         val code = NearbyErrorMapper.extractStatusCode(ex)
-                        val guidance = NearbyErrorMapper.map(code, isHosting = false)
+                        val guidance = NearbyErrorMapper.map(code, isHosting = false, statusCodeName = ConnectionsStatusCodes.getStatusCodeString(code))
                         _events.tryEmit(
                             TransportEvent.Error(
                                 message = guidance.message,
@@ -246,7 +246,7 @@ class NearbyConnectionsTransport(
         ).addOnFailureListener { ex ->
             pendingEndpointId = null
             val code = NearbyErrorMapper.extractStatusCode(ex)
-            val guidance = NearbyErrorMapper.map(code, isHosting = false)
+            val guidance = NearbyErrorMapper.map(code, isHosting = false, statusCodeName = ConnectionsStatusCodes.getStatusCodeString(code))
             _events.tryEmit(
                 TransportEvent.Error(
                     message = guidance.message,
@@ -266,7 +266,7 @@ class NearbyConnectionsTransport(
     override fun acceptConnection(endpointId: String) {
         client.acceptConnection(endpointId, payloadCallback).addOnFailureListener { ex ->
             val code = NearbyErrorMapper.extractStatusCode(ex)
-            val guidance = NearbyErrorMapper.map(code, isHosting = false)
+            val guidance = NearbyErrorMapper.map(code, isHosting = false, statusCodeName = ConnectionsStatusCodes.getStatusCodeString(code))
             _events.tryEmit(
                 TransportEvent.Error(
                     message = guidance.message,

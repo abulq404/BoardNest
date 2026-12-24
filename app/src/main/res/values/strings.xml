@@ -309,4 +309,22 @@
     <string name="chess_rules_2">Win by checkmating the opponent king, resignation, or timeout when the opponent has mating material.</string>
     <string name="chess_rules_3">Games end in a draw by stalemate, threefold repetition, 50-move rule, insufficient material, or agreed draw.</string>
     <string name="chess_rules_4">Clocks pause automatically when you open Pause, Settings, or leave the app during offline matches.</string>
+
+    <!-- Streamlined Offline Multiplayer -->
+    <string name="nearby_secret_code_label">Secret Code</string>
+    <string name="nearby_copy_code">Copy code</string>
+    <string name="nearby_scan_qr_btn">Scan QR</string>
+    <string name="nearby_enter_code_btn">Enter code</string>
+    <string name="nearby_code_input_label">Room code, Secret code, or IP</string>
+    <string name="nearby_code_input_hint">e.g. 4821, A7K9-M2P4, or 192.168.43.1</string>
+    <string name="nearby_code_join_btn">Join</string>
+    <string name="nearby_find_unpaired_phones">Find unpaired phones</string>
+    <string name="nearby_scanning_phones">Searching nearby phones…</string>
+    <string name="nearby_paired_phones">Phones</string>
+    <string name="nearby_paired_phones_empty">No paired phones found yet. Tap Find unpaired phones or pair in Bluetooth settings.</string>
+    <string name="nearby_show_other_devices">Show other devices (%1$d)</string>
+    <string name="nearby_hide_other_devices">Hide other devices</string>
+    <string name="nearby_bt_host_tip">Keep this screen open — waiting for opponent</string>
+    <string name="nearby_wifi_helps_note">Wi-Fi helps faster pairing</string>
+    <string name="nearby_wifi_direct_tip">Works with or without a router — no internet needed</string>
 </resources>

@@ -13,16 +13,18 @@ import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Cooperative dual Wi-Fi transport running NearbyConnections (P2P_STAR)
- * AND LocalLan (NSD + UDP beacon + TCP) simultaneously.
- * Deduplicates rooms by roomCode and routes peer traffic to whichever link succeeded.
+ * Cooperative offline Wi-Fi transport:
+ *  1) LocalLanTransport (primary — NSD + UDP beacon 47822 + fixed TCP port 47821)
+ *  2) WifiDirectTransport (router-free native WifiP2pManager — zero router/hotspot needed)
+ *  3) NearbyConnectionsTransport (optional secondary — errors NEVER block LAN or Wi-Fi Direct)
  */
 class CompositeWifiTransport(
     context: Context
 ) : TransportLayer {
 
-    private val nearby = NearbyConnectionsTransport(context, TransportType.WIFI_STAR)
     private val lan = LocalLanTransport(context)
+    private val wifiDirect = WifiDirectTransport(context)
+    private val nearby = NearbyConnectionsTransport(context, TransportType.WIFI_STAR)
 
     override val transportType: TransportType = TransportType.WIFI_STAR
     override val isAvailable: Boolean = true
@@ -36,12 +38,9 @@ class CompositeWifiTransport(
     private val discoveredByCode = ConcurrentHashMap<String, DiscoveredRoom>()
 
     init {
-        scope.launch {
-            nearby.events.collect { handleChildEvent(nearby, it) }
-        }
-        scope.launch {
-            lan.events.collect { handleChildEvent(lan, it) }
-        }
+        scope.launch { lan.events.collect { handleChildEvent(lan, it) } }
+        scope.launch { wifiDirect.events.collect { handleChildEvent(wifiDirect, it) } }
+        scope.launch { nearby.events.collect { handleChildEvent(nearby, it) } }
     }
 
     private fun handleChildEvent(source: TransportLayer, event: TransportEvent) {
@@ -52,19 +51,16 @@ class CompositeWifiTransport(
                 val mergedList = RoomDeduplicator.merge(current, event.room)
                 val mergedRoom = mergedList.firstOrNull { it.roomCode.equals(code, ignoreCase = true) } ?: event.room
                 discoveredByCode[code] = mergedRoom
-                // If incoming room brings direct LAN IP info, prefer LAN transport for instant reliable TCP connect
-                if (source === lan && event.room.hostIp != null) {
-                    roomOwner[mergedRoom.endpointId] = lan
-                } else {
-                    roomOwner.putIfAbsent(mergedRoom.endpointId, source)
+                when {
+                    source === lan && event.room.hostIp != null -> roomOwner[mergedRoom.endpointId] = lan
+                    source === wifiDirect -> roomOwner[mergedRoom.endpointId] = wifiDirect
+                    else -> roomOwner.putIfAbsent(mergedRoom.endpointId, source)
                 }
                 _events.tryEmit(TransportEvent.RoomFound(mergedRoom))
             }
             is TransportEvent.RoomLost -> {
                 val code = discoveredByCode.entries.firstOrNull { it.value.endpointId == event.endpointId }?.key
-                if (code != null) {
-                    discoveredByCode.remove(code)
-                }
+                if (code != null) discoveredByCode.remove(code)
                 roomOwner.remove(event.endpointId)
                 _events.tryEmit(event)
             }
@@ -77,8 +73,11 @@ class CompositeWifiTransport(
                 _events.tryEmit(event)
             }
             is TransportEvent.Error -> {
-                // Only surface Nearby failures when LAN isn't also running, or surface actionable errors
-                if (source === lan || !nearby.isAvailable || event.action != ErrorAction.TRY_LOCAL_WIFI) {
+                // Nearby Connections is strictly optional/secondary: never let a Nearby 8029/radio
+                // hiccup block users who can join seamlessly via Wi-Fi Direct, Room Code, or QR!
+                if (source === nearby) {
+                    _events.tryEmit(TransportEvent.Notice("Using direct Wi-Fi discovery"))
+                } else {
                     _events.tryEmit(event)
                 }
             }
@@ -86,11 +85,18 @@ class CompositeWifiTransport(
         }
     }
 
-    fun currentHostEndpointInfo(): Pair<String, Int>? = lan.currentHostEndpointInfo()
+    fun currentHostEndpointInfo(): Pair<String, Int>? {
+        lan.currentHostEndpointInfo()?.let { return it }
+        val p2pIp = wifiDirect.currentGroupOwnerIp()
+        if (p2pIp != null && JoinLinkParser.isValidIpv4(p2pIp)) {
+            return p2pIp to DiscoveryCodec.FIXED_GAME_PORT
+        }
+        return null
+    }
 
     fun connectDirectLan(
         ip: String,
-        port: Int,
+        port: Int = DiscoveryCodec.FIXED_GAME_PORT,
         roomCode: String,
         gameId: String,
         hostName: String = "Host"
@@ -109,8 +115,12 @@ class CompositeWifiTransport(
         hostAvatarStyle: Int,
         hostColorIndex: Int
     ) {
-        // Run both LAN TCP + UDP beacon AND Nearby Connections concurrently
+        // Primary: LAN TCP (47821) + UDP beacon (47822) + NSD + router-free Wi-Fi Direct group owner
         lan.startAdvertising(roomId, roomCode, hostName, gameId, maxPlayers, hostAvatarStyle, hostColorIndex)
+        if (wifiDirect.isAvailable) {
+            wifiDirect.startAdvertising(roomId, roomCode, hostName, gameId, maxPlayers, hostAvatarStyle, hostColorIndex)
+        }
+        // Optional secondary: Nearby Connections (errors silently fall back to direct Wi-Fi)
         if (nearby.isAvailable) {
             nearby.startAdvertising(roomId, roomCode, hostName, gameId, maxPlayers, hostAvatarStyle, hostColorIndex)
         }
@@ -118,6 +128,7 @@ class CompositeWifiTransport(
 
     override fun stopAdvertising() {
         lan.stopAdvertising()
+        wifiDirect.stopAdvertising()
         nearby.stopAdvertising()
     }
 
@@ -125,6 +136,9 @@ class CompositeWifiTransport(
         discoveredByCode.clear()
         roomOwner.clear()
         lan.startDiscovery(gameId)
+        if (wifiDirect.isAvailable) {
+            wifiDirect.startDiscovery(gameId)
+        }
         if (nearby.isAvailable) {
             nearby.startDiscovery(gameId)
         }
@@ -132,12 +146,14 @@ class CompositeWifiTransport(
 
     override fun stopDiscovery() {
         lan.stopDiscovery()
+        wifiDirect.stopDiscovery()
         nearby.stopDiscovery()
     }
 
     override fun connectToRoom(room: DiscoveredRoom, localDisplayName: String) {
         val owner = when {
             room.hostIp != null && room.hostPort != null -> lan
+            room.endpointId.startsWith("p2p:") -> wifiDirect
             else -> roomOwner[room.endpointId] ?: if (room.transportType == TransportType.LOCAL_LAN) lan else nearby
         }
         roomOwner[room.endpointId] = owner
@@ -149,6 +165,7 @@ class CompositeWifiTransport(
             roomOwner[endpointId]?.cancelPendingConnection(endpointId)
         }
         lan.cancelPendingConnection(endpointId)
+        wifiDirect.cancelPendingConnection(endpointId)
         nearby.cancelPendingConnection(endpointId)
     }
 
@@ -165,12 +182,13 @@ class CompositeWifiTransport(
         return if (owner != null) {
             owner.sendBytes(endpointId, bytes)
         } else {
-            lan.sendBytes(endpointId, bytes) || nearby.sendBytes(endpointId, bytes)
+            lan.sendBytes(endpointId, bytes) || wifiDirect.sendBytes(endpointId, bytes) || nearby.sendBytes(endpointId, bytes)
         }
     }
 
     override fun broadcastBytes(bytes: ByteArray) {
         lan.broadcastBytes(bytes)
+        wifiDirect.broadcastBytes(bytes)
         nearby.broadcastBytes(bytes)
     }
 
@@ -180,6 +198,7 @@ class CompositeWifiTransport(
             owner.disconnectPeer(endpointId)
         } else {
             lan.disconnectPeer(endpointId)
+            wifiDirect.disconnectPeer(endpointId)
             nearby.disconnectPeer(endpointId)
         }
     }
@@ -189,6 +208,7 @@ class CompositeWifiTransport(
         roomOwner.clear()
         discoveredByCode.clear()
         lan.stopAll()
+        wifiDirect.stopAll()
         nearby.stopAll()
         scope.cancel()
     }

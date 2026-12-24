@@ -21,34 +21,67 @@ import com.google.android.gms.common.GoogleApiAvailability
 
 data class PairedBluetoothDeviceInfo(
     val name: String,
-    val address: String
+    val address: String,
+    val majorDeviceClass: Int? = null,
+    val isDiscoveredUnpaired: Boolean = false
 )
 
 /**
  * Android 12–16 compliant runtime permission, radio, and Location/GPS helper
- * for offline Wi-Fi & Bluetooth multiplayer.
+ * for offline Wi-Fi, Wi-Fi Direct, and Bluetooth multiplayer.
  */
 object NearbyPermissionHelper {
 
-    fun requiredPermissions(mode: MatchMode): List<String> {
+    fun requiredPermissions(mode: MatchMode, includeFineLocationOverride: Boolean = false): List<String> {
         val perms = mutableListOf<String>()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             perms += Manifest.permission.BLUETOOTH_SCAN
             perms += Manifest.permission.BLUETOOTH_ADVERTISE
             perms += Manifest.permission.BLUETOOTH_CONNECT
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && mode == MatchMode.SAME_WIFI) {
+        // Android 13+ Nearby Connections / Wi-Fi Direct require NEARBY_WIFI_DEVICES
+        // even for P2P strategies launched from Bluetooth mode (avoids code 8029).
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             perms += Manifest.permission.NEARBY_WIFI_DEVICES
         }
-        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.S) {
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.S_V2 || includeFineLocationOverride) {
             perms += Manifest.permission.ACCESS_FINE_LOCATION
         }
         return perms.distinct()
     }
 
-    fun missingPermissions(context: Context, mode: MatchMode): List<String> {
-        return requiredPermissions(mode).filter { perm ->
-            ContextCompat.checkSelfPermission(context, perm) != PackageManager.PERMISSION_GRANTED
+    /**
+     * Classic Bluetooth RFCOMM only needs BT permissions (no NEARBY_WIFI_DEVICES or GPS on API 31+).
+     */
+    fun hasClassicBluetoothPermissions(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            hasPermission(context, Manifest.permission.BLUETOOTH_CONNECT) &&
+                hasPermission(context, Manifest.permission.BLUETOOTH_SCAN) &&
+                hasPermission(context, Manifest.permission.BLUETOOTH_ADVERTISE)
+        } else {
+            hasPermission(context, Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+    }
+
+    fun hasWifiDirectPermissions(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            hasPermission(context, Manifest.permission.NEARBY_WIFI_DEVICES)
+        } else {
+            hasPermission(context, Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+    }
+
+    fun hasPermission(context: Context, permission: String): Boolean {
+        return ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun missingPermissions(
+        context: Context,
+        mode: MatchMode,
+        includeFineLocationOverride: Boolean = false
+    ): List<String> {
+        return requiredPermissions(mode, includeFineLocationOverride).filter { perm ->
+            !hasPermission(context, perm)
         }
     }
 
@@ -58,9 +91,17 @@ object NearbyPermissionHelper {
 
     fun hasBluetoothConnectPermission(context: Context): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+            hasPermission(context, Manifest.permission.BLUETOOTH_CONNECT)
         } else {
             true
+        }
+    }
+
+    fun hasBluetoothScanPermission(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            hasPermission(context, Manifest.permission.BLUETOOTH_SCAN)
+        } else {
+            hasPermission(context, Manifest.permission.ACCESS_FINE_LOCATION)
         }
     }
 
@@ -118,10 +159,26 @@ object NearbyPermissionHelper {
             bonded.mapNotNull { dev ->
                 val addr = dev.address ?: return@mapNotNull null
                 val name = runCatching { dev.name }.getOrNull()?.takeIf { it.isNotBlank() } ?: "Bluetooth device"
-                PairedBluetoothDeviceInfo(name = name, address = addr)
-            }.sortedBy { it.name.lowercase() }
+                val major = runCatching { dev.bluetoothClass?.majorDeviceClass }.getOrNull()
+                PairedBluetoothDeviceInfo(
+                    name = name,
+                    address = addr,
+                    majorDeviceClass = major,
+                    isDiscoveredUnpaired = false
+                )
+            }.sortedWith(
+                compareByDescending<PairedBluetoothDeviceInfo> {
+                    BluetoothDeviceFilter.isPhoneCandidate(it.majorDeviceClass)
+                }.thenBy { it.name.lowercase() }
+            )
         } catch (_: Throwable) {
             emptyList()
+        }
+    }
+
+    fun requestDiscoverableIntent(durationSeconds: Int = 120): Intent {
+        return Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE).apply {
+            putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, durationSeconds.coerceIn(1, 300))
         }
     }
 

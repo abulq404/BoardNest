@@ -45,11 +45,12 @@ class LocalLanTransport(
 
     companion object {
         const val SERVICE_TYPE = "_boardnest._tcp."
+        const val FIXED_GAME_PORT = DiscoveryCodec.FIXED_GAME_PORT
         const val UDP_BEACON_PORT = DiscoveryCodec.DEFAULT_UDP_BEACON_PORT
-        const val BEACON_INTERVAL_MS = 1_500L
+        const val BEACON_INTERVAL_MS = 1_200L
 
         /**
-         * Returns the best local non-loopback IPv4 address (preferring wlan/ap interfaces).
+         * Returns the best local non-loopback IPv4 address (preferring wlan/ap/p2p interfaces).
          */
         fun resolveLocalIpv4Address(): String? {
             return try {
@@ -59,9 +60,10 @@ class LocalLanTransport(
                     if (!iface.isUp || iface.isLoopback) continue
                     val name = iface.name.lowercase()
                     val priority = when {
-                        name.startsWith("wlan") || name.startsWith("ap") || name.startsWith("swlan") -> 0
-                        name.startsWith("eth") -> 1
-                        else -> 2
+                        name.startsWith("p2p") -> 0
+                        name.startsWith("wlan") || name.startsWith("ap") || name.startsWith("swlan") -> 1
+                        name.startsWith("eth") -> 2
+                        else -> 3
                     }
                     for (addr in iface.inetAddresses.toList()) {
                         if (addr is Inet4Address && !addr.isLoopbackAddress && addr.isSiteLocalAddress) {
@@ -161,9 +163,17 @@ class LocalLanTransport(
 
         scope.launch {
             try {
-                val server = ServerSocket().apply {
-                    reuseAddress = true
-                    bind(InetSocketAddress("0.0.0.0", 0))
+                // Bind fixed port 47821 first so IP-only & Secret Code joins need zero port input.
+                val server = runCatching {
+                    ServerSocket().apply {
+                        reuseAddress = true
+                        bind(InetSocketAddress("0.0.0.0", FIXED_GAME_PORT))
+                    }
+                }.getOrElse {
+                    ServerSocket().apply {
+                        reuseAddress = true
+                        bind(InetSocketAddress("0.0.0.0", 0))
+                    }
                 }
                 serverSocket = server
                 hostingPort = server.localPort

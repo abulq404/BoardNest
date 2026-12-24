@@ -12,7 +12,8 @@ object DiscoveryCodec {
     const val PREFIX_LEGACY = "BN1"
     const val MAX_ENDPOINT_BYTES = 40
     const val MAX_ROOM_CODE_LEN = 8
-    const val DEFAULT_UDP_BEACON_PORT = 47821
+    const val FIXED_GAME_PORT = 47821
+    const val DEFAULT_UDP_BEACON_PORT = 47822
 
     fun sanitizeAscii(raw: String, maxLen: Int): String {
         val sb = StringBuilder(minOf(raw.length, maxLen))

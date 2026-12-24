@@ -66,7 +66,9 @@ import com.example.multiplayer.protocol.WelcomePayload
 import com.example.multiplayer.transport.BluetoothRfcommTransport
 import com.example.multiplayer.transport.CompositeWifiTransport
 import com.example.multiplayer.transport.DiscoveredRoom
+import com.example.multiplayer.transport.DiscoveryCodec
 import com.example.multiplayer.transport.ErrorAction
+import com.example.multiplayer.transport.JoinCodeCodec
 import com.example.multiplayer.transport.JoinLinkParser
 import com.example.multiplayer.transport.LocalLanTransport
 import com.example.multiplayer.transport.PairedBluetoothDeviceInfo
@@ -231,6 +233,37 @@ class MultiplayerSessionManager(
         _nearbyState.update { it.copy(pairedDevices = devices) }
     }
 
+    fun setDiscoveringUnpairedBt(discovering: Boolean) {
+        _nearbyState.update { it.copy(isDiscoveringUnpairedBt = discovering) }
+    }
+
+    fun matchOrWaitForRoomCode(code: String) {
+        val clean = code.filter { it.isDigit() }.take(4)
+        if (clean.length != 4) return
+        val match = _nearbyState.value.rooms.firstOrNull { it.roomCode.equals(clean, ignoreCase = true) }
+        if (match != null && !match.isWrongGame) {
+            _nearbyState.update { it.copy(pendingJoinRoomCode = null) }
+            joinRoom(match)
+        } else {
+            _nearbyState.update {
+                it.copy(
+                    pendingJoinRoomCode = clean,
+                    noticeMessage = "Looking for Room $clean...",
+                    errorMessage = null,
+                    errorAction = ErrorAction.NONE
+                )
+            }
+            if (_nearbyState.value.phase != NearbyPhase.SCANNING) {
+                startScanning()
+                _nearbyState.update { it.copy(pendingJoinRoomCode = clean) }
+            }
+        }
+    }
+
+    fun clearPendingJoinRoomCode() {
+        _nearbyState.update { it.copy(pendingJoinRoomCode = null) }
+    }
+
     fun updateLocalProfile(profile: PeerProfileDto) {
         val sanitized = ProfileValidator.sanitizeProfile(profile.copy(peerId = localPeerId))
         localProfile = sanitized
@@ -377,9 +410,19 @@ class MultiplayerSessionManager(
                 }
                 if (info != null) {
                     val (ip, port) = info
-                    val uri = JoinLinkParser.build(ip, port, roomCode, currentGameId.name)
+                    val secretCode = JoinCodeCodec.encodeIp(ip)?.let { JoinCodeCodec.formatCode(it) }
+                    val uri = if (port == DiscoveryCodec.FIXED_GAME_PORT) {
+                        JoinLinkParser.buildCompact(ip, roomCode, currentGameId.name)
+                    } else {
+                        JoinLinkParser.build(ip, port, roomCode, currentGameId.name)
+                    }
                     _lobbyState.update {
-                        it.copy(hostIp = ip, hostPort = port, joinDeepLinkUri = uri)
+                        it.copy(
+                            hostIp = ip,
+                            hostPort = port,
+                            joinDeepLinkUri = uri,
+                            secretJoinCode = secretCode
+                        )
                     }
                     return@launch
                 }
@@ -388,7 +431,12 @@ class MultiplayerSessionManager(
         }
     }
 
-    fun connectDirectLan(ip: String, port: Int, targetRoomCode: String, targetGameId: String) {
+    fun connectDirectLan(
+        ip: String,
+        port: Int = DiscoveryCodec.FIXED_GAME_PORT,
+        targetRoomCode: String = "0000",
+        targetGameId: String = currentGameId.name
+    ) {
         val cleanIp = ip.trim()
         if (!JoinLinkParser.isValidIpv4(cleanIp) || port !in 1..65535) {
             _nearbyState.update {
@@ -921,15 +969,22 @@ class MultiplayerSessionManager(
         when (event) {
             is TransportEvent.RoomFound -> {
                 stopScanTimeout()
+                var autoJoinRoom: DiscoveredRoom? = null
                 _nearbyState.update { state ->
                     val merged = RoomDeduplicator.merge(state.rooms, event.room)
+                    val targetCode = state.pendingJoinRoomCode
+                    if (targetCode != null && event.room.roomCode.equals(targetCode, ignoreCase = true) && !event.room.isWrongGame) {
+                        autoJoinRoom = event.room
+                    }
                     state.copy(
                         phase = if (state.phase == NearbyPhase.EMPTY_SCAN) NearbyPhase.SCANNING else state.phase,
                         rooms = merged,
                         scanTimedOut = false,
-                        showClassicBtHint = false
+                        showClassicBtHint = false,
+                        pendingJoinRoomCode = if (autoJoinRoom != null) null else state.pendingJoinRoomCode
                     )
                 }
+                autoJoinRoom?.let { joinRoom(it) }
             }
             is TransportEvent.RoomLost -> {
                 _nearbyState.update { state ->

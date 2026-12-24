@@ -190,8 +190,15 @@ fun LobbyScreen(
                 HostQrShareCard(
                     deepLinkUri = deepLink,
                     roomCode = lobby.roomCode,
+                    secretJoinCode = lobby.secretJoinCode,
                     hostIp = lobby.hostIp,
-                    hostPort = lobby.hostPort,
+                )
+            } else if (lobby.isHost && lobby.matchMode == com.example.core.engine.MatchMode.BLUETOOTH) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = stringResource(R.string.nearby_bt_host_tip),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = BnGold,
                 )
             }
 
@@ -542,8 +549,8 @@ private fun RulesSection(
 private fun HostQrShareCard(
     deepLinkUri: String,
     roomCode: String,
+    secretJoinCode: String?,
     hostIp: String?,
-    hostPort: Int?,
 ) {
     val context = LocalContext.current
     var copied by remember { mutableStateOf(false) }
@@ -558,10 +565,10 @@ private fun HostQrShareCard(
         }
     }
 
-    val copyPayload = if (!hostIp.isNullOrBlank() && hostPort != null) {
-        "IP: $hostIp | Port: $hostPort | Room: $roomCode"
-    } else {
-        "Room: $roomCode"
+    val copyPayload = when {
+        !secretJoinCode.isNullOrBlank() -> secretJoinCode
+        !hostIp.isNullOrBlank() -> hostIp
+        else -> roomCode
     }
 
     Column(
@@ -603,18 +610,22 @@ private fun HostQrShareCard(
         ) {
             SelectionContainer(modifier = Modifier.weight(1f)) {
                 Column {
-                    if (!hostIp.isNullOrBlank() && hostPort != null) {
+                    if (!secretJoinCode.isNullOrBlank()) {
                         Text(
-                            text = stringResource(R.string.nearby_local_address_label, hostIp, hostPort),
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontWeight = FontWeight.Medium,
+                            text = "${stringResource(R.string.nearby_secret_code_label)}: $secretJoinCode",
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontWeight = FontWeight.Bold,
                                 fontFeatureSettings = "tnum",
                             ),
                             color = BnTextPrimary,
                         )
                     }
                     Text(
-                        text = stringResource(R.string.nearby_room_label, roomCode),
+                        text = if (!hostIp.isNullOrBlank()) {
+                            "${stringResource(R.string.nearby_room_label, roomCode)} · $hostIp"
+                        } else {
+                            stringResource(R.string.nearby_room_label, roomCode)
+                        },
                         style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                         color = BnTextSecondary,
                     )
@@ -629,7 +640,7 @@ private fun HostQrShareCard(
                     .border(1.dp, BnGold.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
                     .clickable {
                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                        cm?.setPrimaryClip(ClipData.newPlainText("BoardNest Room", copyPayload))
+                        cm?.setPrimaryClip(ClipData.newPlainText("BoardNest Code", copyPayload))
                         copied = true
                     }
                     .padding(horizontal = 12.dp, vertical = 8.dp)
