@@ -185,6 +185,7 @@ class SholoGutiEngine : GameEngine<SholoGutiState, SholoGutiMove> {
             activeChainNodeId = null,
             lastFrom = move.from,
             lastTo = move.to,
+            lastCaptureTrail = null,
             history = state.history + snap,
         )
         val outcome = isTerminal(intermediate)
@@ -213,6 +214,24 @@ class SholoGutiEngine : GameEngine<SholoGutiState, SholoGutiMove> {
         val nextCaptures = state.capturesBySeat.toMutableList()
         nextCaptures[seatIndex] = nextCaptures[seatIndex] + 1
 
+        val nextSegment = CaptureSegment(from = move.from, captured = move.over, to = move.to)
+        val updatedTrail = if (state.activeChainNodeId != null &&
+            state.lastCaptureTrail != null &&
+            state.lastCaptureTrail.moverSeatIndex == seatIndex
+        ) {
+            state.lastCaptureTrail.copy(
+                segments = state.lastCaptureTrail.segments + nextSegment,
+                timestampMs = System.currentTimeMillis(),
+            )
+        } else {
+            CaptureTrail(
+                originNode = move.from,
+                segments = listOf(nextSegment),
+                moverSeatIndex = seatIndex,
+                timestampMs = System.currentTimeMillis(),
+            )
+        }
+
         // Check immediate win (opponent eliminated or quick-race 8 reached)
         val opponentBeads = nextBoard.count { it == opponent }
         val reachedQuickRace = state.rules.quickRace8 && nextCaptures[seatIndex] >= 8
@@ -225,6 +244,7 @@ class SholoGutiEngine : GameEngine<SholoGutiState, SholoGutiMove> {
                 activeChainNodeId = null,
                 lastFrom = move.from,
                 lastTo = move.to,
+                lastCaptureTrail = updatedTrail,
                 history = state.history + snap,
             )
             return MoveResult(
@@ -247,6 +267,7 @@ class SholoGutiEngine : GameEngine<SholoGutiState, SholoGutiMove> {
                 activeChainNodeId = move.to,
                 lastFrom = move.from,
                 lastTo = move.to,
+                lastCaptureTrail = updatedTrail,
                 history = state.history + snap,
             )
             return MoveResult(
@@ -268,6 +289,7 @@ class SholoGutiEngine : GameEngine<SholoGutiState, SholoGutiMove> {
             activeChainNodeId = null,
             lastFrom = move.from,
             lastTo = move.to,
+            lastCaptureTrail = updatedTrail,
             history = state.history + snap,
         )
         val outcome = isTerminal(intermediate)
@@ -339,6 +361,7 @@ class SholoGutiEngine : GameEngine<SholoGutiState, SholoGutiMove> {
             activeChainNodeId = prev.activeChainNodeId,
             lastFrom = prev.lastFrom,
             lastTo = prev.lastTo,
+            lastCaptureTrail = prev.lastCaptureTrail,
             history = state.history.dropLast(1),
         )
     }
@@ -359,5 +382,6 @@ class SholoGutiEngine : GameEngine<SholoGutiState, SholoGutiMove> {
         activeChainNodeId = state.activeChainNodeId,
         lastFrom = state.lastFrom,
         lastTo = state.lastTo,
+        lastCaptureTrail = state.lastCaptureTrail,
     )
 }

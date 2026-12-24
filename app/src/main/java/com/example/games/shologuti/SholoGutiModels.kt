@@ -50,6 +50,21 @@ sealed interface SholoGutiMove : GameMove {
 }
 
 @Serializable
+data class CaptureSegment(
+    val from: Int,
+    val captured: Int,
+    val to: Int,
+)
+
+@Serializable
+data class CaptureTrail(
+    val originNode: Int,
+    val segments: List<CaptureSegment>,
+    val moverSeatIndex: Int,
+    val timestampMs: Long = 0L,
+)
+
+@Serializable
 data class SholoHistorySnapshot(
     val board: List<Int>,
     val currentSeatIndex: Int,
@@ -60,6 +75,7 @@ data class SholoHistorySnapshot(
     val activeChainNodeId: Int?,
     val lastFrom: Int?,
     val lastTo: Int?,
+    val lastCaptureTrail: CaptureTrail? = null,
 )
 
 @Serializable
@@ -79,6 +95,7 @@ data class SholoGutiState(
     val activeChainNodeId: Int? = null,
     val lastFrom: Int? = null,
     val lastTo: Int? = null,
+    val lastCaptureTrail: CaptureTrail? = null,
     val history: List<SholoHistorySnapshot> = emptyList(),
     override val turnDeadlineMs: Long = 0L,
     override val timeRemainingSec: Int = 0,

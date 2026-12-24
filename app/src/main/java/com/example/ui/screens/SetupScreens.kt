@@ -62,6 +62,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -109,6 +110,7 @@ import com.example.ui.theme.BnTextSecondary
 import com.example.ui.theme.SeatColors
 import com.example.ui.theme.SeatCoral
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun SplashScreen(
@@ -409,10 +411,26 @@ fun ModeScreen(
     onToggleSholoQuickRace: () -> Unit,
     onSelectCarromPreset: (String) -> Unit = {},
     onSelectChessClock: (Int) -> Unit = {},
-    onContinue: () -> Unit,
+    onModeChosen: (MatchMode) -> Unit,
     onOpenSettings: () -> Unit = {},
 ) {
     var showLudoRulesSheet by remember { mutableStateOf(false) }
+    var isAdvancing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val handleModeTap: (MatchMode) -> Unit = { mode ->
+        if (!isAdvancing) {
+            isAdvancing = true
+            onSelectMode(mode)
+            scope.launch {
+                try {
+                    delay(90L)
+                    onModeChosen(mode)
+                } finally {
+                    isAdvancing = false
+                }
+            }
+        }
+    }
     val wifiLabel = stringResource(R.string.mode_same_wifi)
     val btLabel = stringResource(R.string.mode_bluetooth)
 
@@ -450,7 +468,7 @@ fun ModeScreen(
                 icon = Icons.Rounded.SmartToy,
                 title = stringResource(R.string.mode_computer),
                 selected = setup.selectedMode == MatchMode.COMPUTER,
-                onClick = { onSelectMode(MatchMode.COMPUTER) },
+                onClick = { handleModeTap(MatchMode.COMPUTER) },
                 modifier = Modifier.testTag("mode_computer"),
             )
             Spacer(modifier = Modifier.height(12.dp))
@@ -459,7 +477,7 @@ fun ModeScreen(
                 icon = Icons.Rounded.Groups,
                 title = stringResource(R.string.mode_pass_play),
                 selected = setup.selectedMode == MatchMode.PASS_AND_PLAY,
-                onClick = { onSelectMode(MatchMode.PASS_AND_PLAY) },
+                onClick = { handleModeTap(MatchMode.PASS_AND_PLAY) },
                 modifier = Modifier.testTag("mode_pass_play"),
             )
             Spacer(modifier = Modifier.height(12.dp))
@@ -469,7 +487,7 @@ fun ModeScreen(
                 title = wifiLabel,
                 subtitle = stringResource(R.string.mode_wifi_note),
                 selected = setup.selectedMode == MatchMode.SAME_WIFI,
-                onClick = { onSelectMode(MatchMode.SAME_WIFI) },
+                onClick = { handleModeTap(MatchMode.SAME_WIFI) },
                 modifier = Modifier.testTag("mode_same_wifi"),
             )
             Spacer(modifier = Modifier.height(12.dp))
@@ -478,7 +496,7 @@ fun ModeScreen(
                 icon = Icons.Rounded.Bluetooth,
                 title = btLabel,
                 selected = setup.selectedMode == MatchMode.BLUETOOTH,
-                onClick = { onSelectMode(MatchMode.BLUETOOTH) },
+                onClick = { handleModeTap(MatchMode.BLUETOOTH) },
                 modifier = Modifier.testTag("mode_bluetooth"),
             )
 
@@ -653,14 +671,6 @@ fun ModeScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
-        GoldPrimaryButton(
-            label = stringResource(R.string.continue_btn),
-            onClick = onContinue,
-            modifier = Modifier
-                .widthIn(max = 520.dp)
-                .testTag("mode_continue_button"),
-        )
         Spacer(modifier = Modifier.height(8.dp))
     }
 
@@ -1089,6 +1099,22 @@ fun DifficultyScreen(
     onPlay: () -> Unit,
     onOpenSettings: () -> Unit = {},
 ) {
+    var isLaunching by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val handleDifficultyTap: (Difficulty) -> Unit = { diff ->
+        if (!isLaunching) {
+            isLaunching = true
+            onSelectDifficulty(diff)
+            scope.launch {
+                try {
+                    delay(90L)
+                    onPlay()
+                } finally {
+                    isLaunching = false
+                }
+            }
+        }
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1123,7 +1149,7 @@ fun DifficultyScreen(
                 icon = Icons.Rounded.SignalCellularAlt1Bar,
                 title = stringResource(R.string.difficulty_easy),
                 selected = setup.selectedDifficulty == Difficulty.EASY,
-                onClick = { onSelectDifficulty(Difficulty.EASY) },
+                onClick = { handleDifficultyTap(Difficulty.EASY) },
                 modifier = Modifier.testTag("difficulty_easy"),
             )
             Spacer(modifier = Modifier.height(12.dp))
@@ -1132,7 +1158,7 @@ fun DifficultyScreen(
                 icon = Icons.Rounded.SignalCellularAlt2Bar,
                 title = stringResource(R.string.difficulty_medium),
                 selected = setup.selectedDifficulty == Difficulty.MEDIUM,
-                onClick = { onSelectDifficulty(Difficulty.MEDIUM) },
+                onClick = { handleDifficultyTap(Difficulty.MEDIUM) },
                 modifier = Modifier.testTag("difficulty_medium"),
             )
             Spacer(modifier = Modifier.height(12.dp))
@@ -1141,7 +1167,7 @@ fun DifficultyScreen(
                 icon = Icons.Rounded.SignalCellularAlt,
                 title = stringResource(R.string.difficulty_hard),
                 selected = setup.selectedDifficulty == Difficulty.HARD,
-                onClick = { onSelectDifficulty(Difficulty.HARD) },
+                onClick = { handleDifficultyTap(Difficulty.HARD) },
                 modifier = Modifier.testTag("difficulty_hard"),
             )
 
@@ -1186,13 +1212,6 @@ fun DifficultyScreen(
             }
         }
 
-        GoldPrimaryButton(
-            label = stringResource(R.string.play),
-            onClick = onPlay,
-            modifier = Modifier
-                .widthIn(max = 520.dp)
-                .testTag("difficulty_play_button"),
-        )
         Spacer(modifier = Modifier.height(8.dp))
     }
 }

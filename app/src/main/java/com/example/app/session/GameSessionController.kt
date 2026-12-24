@@ -431,7 +431,7 @@ class GameSessionController(
             GameId.LUDO -> {
                 val cur = _ludoSession.value
                 val s = cur.state ?: return false
-                if (cur.seq != expectedSeq || cur.outcome != null || cur.isAiThinking || cur.isRolling) return false
+                if (cur.seq != expectedSeq || cur.outcome != null || cur.isAiThinking || cur.isRolling || cur.isAnimatingToken) return false
                 val seat = s.seats.getOrNull(s.currentSeatIndex) ?: return false
                 if (seat.kind != SeatKind.HUMAN) return false
                 val move: LudoMove = when (s.phase) {
@@ -452,7 +452,7 @@ class GameSessionController(
             GameId.SHOLO_GUTI -> {
                 val cur = _sholoSession.value
                 val s = cur.state ?: return false
-                if (cur.seq != expectedSeq || cur.outcome != null || cur.isAiThinking) return false
+                if (cur.seq != expectedSeq || cur.outcome != null || cur.isAiThinking || cur.isAnimatingJump) return false
                 val seat = s.seats.getOrNull(s.currentSeatIndex) ?: return false
                 if (seat.kind != SeatKind.HUMAN) return false
                 val move: SholoGutiMove = if (s.activeChainNodeId != null && !s.rules.forcedCapture) {
@@ -470,7 +470,7 @@ class GameSessionController(
             GameId.CARROM -> {
                 val cur = _carromSession.value
                 val s = cur.state ?: return false
-                if (cur.seq != expectedSeq || cur.outcome != null || cur.isAiThinking) return false
+                if (cur.seq != expectedSeq || cur.outcome != null || cur.isAiThinking || cur.isAnimatingShot) return false
                 val seat = s.seats.getOrNull(s.currentSeatIndex) ?: return false
                 if (seat.kind != SeatKind.HUMAN) return false
                 val updatedCounts = cur.timeoutCountBySeat + (seat.seatIndex to ((cur.timeoutCountBySeat[seat.seatIndex] ?: 0) + 1))
@@ -926,7 +926,7 @@ class GameSessionController(
     fun onHumanLudoRoll(nowMs: Long = clockMs()) {
         val current = _ludoSession.value
         val state = current.state ?: return
-        if (isSuspended || current.outcome != null || current.isAiThinking || current.isRolling) return
+        if (isSuspended || current.outcome != null || current.isAiThinking || current.isRolling || current.isAnimatingToken) return
         if (state.phase != TurnPhase.WAITING_FOR_ROLL) return
         if (nowMs - lastAcceptedMoveAtMs < POST_MOVE_DEBOUNCE_MS) return
         val seat = state.seats.getOrNull(state.currentSeatIndex) ?: return
@@ -937,7 +937,7 @@ class GameSessionController(
     fun onHumanLudoTokenTap(tokenIndex: Int, nowMs: Long = clockMs()) {
         val current = _ludoSession.value
         val state = current.state ?: return
-        if (isSuspended || current.outcome != null || current.isAiThinking || current.isRolling) return
+        if (isSuspended || current.outcome != null || current.isAiThinking || current.isRolling || current.isAnimatingToken) return
         if (state.phase != TurnPhase.WAITING_FOR_MOVE) return
         if (nowMs - lastAcceptedMoveAtMs < POST_MOVE_DEBOUNCE_MS) return
         val seat = state.seats.getOrNull(state.currentSeatIndex) ?: return
@@ -945,21 +945,33 @@ class GameSessionController(
         commitLudoMove(seat.seatIndex, LudoMove.MoveToken(tokenIndex), nowMs)
     }
 
+    fun onLudoDieSettled() {
+        feedback.playDiceSettle()
+    }
+
     private fun performLudoRollAnimated(seatIndex: Int, nowMs: Long = clockMs()) {
+        val current = _ludoSession.value
+        val state = current.state ?: return
+        val result = ludoEngine.applyMove(state, seatIndex, LudoMove.RollDie)
+        if (!result.accepted) return
+        val authoritativeRoll = result.newState.currentRoll ?: return
+
         rollAnimJob?.cancel()
         timerJob?.cancel()
         rollAnimJob = scope.launch {
-            _ludoSession.value = _ludoSession.value.copy(isRolling = true, bannerCode = null)
+            _ludoSession.value = _ludoSession.value.copy(
+                isRolling = true,
+                rollTriggerKey = _ludoSession.value.rollTriggerKey + 1,
+                dieDisplayValue = authoritativeRoll,
+                bannerCode = null,
+            )
             feedback.playTap()
-            // 6 quick face-cycle ticks * 60ms = 360ms crisp die tumble
-            val ticks = 6
-            repeat(ticks) { i ->
-                _ludoSession.value = _ludoSession.value.copy(dieDisplayValue = ((i * 2 + 1) % 6) + 1)
-                delay(60L)
-            }
-            _ludoSession.value = _ludoSession.value.copy(isRolling = false)
+            // Wait for 3D cube tumble (~590ms) + crisp settle bounce (~110ms)
+            delay(680L)
             if (!isSuspended) {
-                commitLudoMove(seatIndex, LudoMove.RollDie, nowMs)
+                finalizeLudoResult(result, LudoMove.RollDie, nowMs)
+            } else {
+                _ludoSession.value = _ludoSession.value.copy(isRolling = false)
             }
         }
     }
@@ -970,6 +982,86 @@ class GameSessionController(
         val result = ludoEngine.applyMove(state, seatIndex, move)
         if (!result.accepted) return
 
+        if (move is LudoMove.MoveToken) {
+            val oldP = state.tokenProgress[seatIndex][move.tokenIndex]
+            val newP = result.newState.tokenProgress[seatIndex][move.tokenIndex]
+            val corner = state.seatCorners[seatIndex]
+            val path = com.example.games.ludo.LudoEngine.buildStepPath(corner, move.tokenIndex, oldP, newP)
+            val victims = mutableListOf<CapturedTokenAnim>()
+            for (other in state.seats.indices) {
+                if (other == seatIndex) continue
+                for (tIdx in 0 until com.example.games.ludo.LudoState.TOKENS_PER_SEAT) {
+                    val prevOp = state.tokenProgress[other][tIdx]
+                    val nextOp = result.newState.tokenProgress[other][tIdx]
+                    if (prevOp >= 0 && nextOp < 0) {
+                        victims.add(
+                            CapturedTokenAnim(
+                                seatIndex = other,
+                                corner = state.seatCorners[other],
+                                tokenIndex = tIdx,
+                                fromCoord = state.tokenCoord(other, tIdx),
+                            ),
+                        )
+                    }
+                }
+            }
+            if (path.isNotEmpty()) {
+                val anim = LudoMoveAnimation(
+                    id = current.seq + 1,
+                    seatIndex = seatIndex,
+                    corner = corner,
+                    tokenIndex = move.tokenIndex,
+                    fromYard = oldP < 0,
+                    toHome = newP == com.example.games.ludo.LudoState.HOME_PROGRESS,
+                    path = path,
+                    capturedVictims = victims,
+                )
+                timerJob?.cancel()
+                rollAnimJob?.cancel()
+                _ludoSession.value = current.copy(
+                    isAnimatingToken = true,
+                    isAiThinking = false,
+                    isRolling = false,
+                    activeMoveAnim = anim,
+                    bannerCode = null,
+                    turnTimeRemainingSec = 0,
+                    turnTimeTotalSec = 0,
+                    turnDeadlineMs = 0L,
+                )
+                rollAnimJob = scope.launch {
+                    val stepMs = if (anim.fromYard) 240L else 160L
+                    repeat(path.size) {
+                        delay(stepMs)
+                        if (!isSuspended) feedback.playWoodTick()
+                    }
+                    if (victims.isNotEmpty()) {
+                        feedback.playBoxClaimed()
+                        delay(200L + 400L) // impact flash + slide victim back to yard
+                    } else if (anim.toHome) {
+                        feedback.playBoxClaimed()
+                        delay(240L)
+                    }
+                    if (!isSuspended) {
+                        finalizeLudoResult(result, move, nowMs)
+                    } else {
+                        _ludoSession.value = _ludoSession.value.copy(
+                            isAnimatingToken = false,
+                            activeMoveAnim = null,
+                        )
+                    }
+                }
+                return
+            }
+        }
+        finalizeLudoResult(result, move, nowMs)
+    }
+
+    private fun finalizeLudoResult(
+        result: com.example.core.engine.MoveResult<com.example.games.ludo.LudoState>,
+        move: LudoMove,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        val current = _ludoSession.value
         lastAcceptedMoveAtMs = nowMs
         val newState = result.newState
         val outcome = ludoEngine.isTerminal(newState)
@@ -988,9 +1080,7 @@ class GameSessionController(
 
         when {
             outcome != null -> feedback.playWin()
-            newState.statusCode == "CAPTURED" || newState.statusCode == "HOME" -> feedback.playBoxClaimed()
             newState.statusCode == "TRIPLE_SIX" || newState.statusCode == "NO_MOVES" -> feedback.playBlockedTick()
-            move is LudoMove.MoveToken -> feedback.playMove()
             else -> Unit
         }
 
@@ -1000,6 +1090,8 @@ class GameSessionController(
             canUndo = outcome == null && ludoEngine.canUndo(newState, current.mode),
             isAiThinking = false,
             isRolling = false,
+            isAnimatingToken = false,
+            activeMoveAnim = null,
             dieDisplayValue = dieFace,
             bannerCode = banner,
             turnTimeRemainingSec = 0,
@@ -1186,7 +1278,7 @@ class GameSessionController(
 
         when {
             outcome != null -> feedback.playWin()
-            move is SholoGutiMove.Capture -> feedback.playBoxClaimed()
+            move is SholoGutiMove.Capture -> feedback.playCaptureJump()
             else -> feedback.playMove()
         }
 
@@ -1195,12 +1287,19 @@ class GameSessionController(
             outcome = outcome,
             canUndo = outcome == null && sholoEngine.canUndo(newState, current.mode),
             isAiThinking = false,
+            isAnimatingJump = move is SholoGutiMove.Capture,
             selectedNodeId = newState.activeChainNodeId,
             turnTimeRemainingSec = 0,
             turnTimeTotalSec = 0,
             turnDeadlineMs = 0L,
             seq = nextSeq,
         )
+        if (move is SholoGutiMove.Capture) {
+            scope.launch {
+                delay(290L)
+                _sholoSession.value = _sholoSession.value.copy(isAnimatingJump = false)
+            }
+        }
         timerJob?.cancel()
         clearPausedTimer()
 
@@ -1288,14 +1387,60 @@ class GameSessionController(
     fun onHumanCarromShoot(baselinePos: Double, dirX: Double, dirY: Double, power: Double, nowMs: Long = clockMs()): Boolean {
         val current = _carromSession.value
         val state = current.state ?: return false
-        if (isSuspended || current.outcome != null || current.isAiThinking) return false
+        if (isSuspended || current.outcome != null || current.isAiThinking || current.isAnimatingShot) return false
         if (nowMs - lastAcceptedMoveAtMs < POST_MOVE_DEBOUNCE_MS) return false
         val seat = state.seats.getOrNull(state.currentSeatIndex) ?: return false
         if (seat.kind != SeatKind.HUMAN) return false
-        return commitCarromMove(seat.seatIndex, CarromMove.Shoot(baselinePos, dirX, dirY, power), nowMs)
+        return launchCarromShotPlayback(seat.seatIndex, CarromMove.Shoot(baselinePos, dirX, dirY, power), nowMs)
+    }
+
+    fun onCarromPlaybackFinished() {
+        val cur = _carromSession.value
+        val playback = cur.activePlayback ?: return
+        scope.launch {
+            // Brief 320ms settle pause so coins rest cleanly before striker glides to next baseline
+            delay(320L)
+            if (_carromSession.value.activePlayback === playback) {
+                finalizeCarromState(playback.finalState, clockMs())
+            }
+        }
+    }
+
+    fun playCarromClink(intensity: Float) {
+        feedback.playCarromClink(intensity)
+    }
+
+    fun playCarromPocket() {
+        feedback.playCarromPocket()
+    }
+
+    private fun launchCarromShotPlayback(seatIndex: Int, shot: CarromMove.Shoot, nowMs: Long = clockMs()): Boolean {
+        val current = _carromSession.value
+        val state = current.state ?: return false
+        val playback = carromEngine.simulateShot(state, seatIndex, shot)
+        if (playback == null) {
+            feedback.playBlockedTick()
+            return false
+        }
+        lastAcceptedMoveAtMs = nowMs
+        timerJob?.cancel()
+        clearPausedTimer()
+        _carromSession.value = current.copy(
+            isAiThinking = false,
+            isAnimatingShot = true,
+            activePlayback = playback,
+            lockedShooterSeat = playback.shooterSeatIndex,
+            aiAimPreview = null,
+            turnTimeRemainingSec = 0,
+            turnDeadlineMs = 0L,
+        )
+        return true
     }
 
     private fun commitCarromMove(seatIndex: Int, move: CarromMove, nowMs: Long = clockMs()): Boolean {
+        if (move is CarromMove.Shoot) {
+            return launchCarromShotPlayback(seatIndex, move, nowMs)
+        }
         val current = _carromSession.value
         val state = current.state ?: return false
         val result = carromEngine.applyMove(state, seatIndex, move)
@@ -1304,19 +1449,28 @@ class GameSessionController(
             return false
         }
         lastAcceptedMoveAtMs = nowMs
-        val newState = result.newState
+        finalizeCarromState(result.newState, nowMs)
+        return true
+    }
+
+    private fun finalizeCarromState(newState: com.example.games.carrom.CarromState, nowMs: Long = clockMs()) {
+        val current = _carromSession.value
         val outcome = carromEngine.isTerminal(newState)
         val nextSeq = current.seq + 1
         when {
             outcome != null -> feedback.playWin()
             newState.statusCode == "FOUL" -> feedback.playBlockedTick()
-            newState.statusCode == "QUEEN_COVERED" || (newState.lastShot?.pocketed?.isNotEmpty() == true) -> feedback.playBoxClaimed()
-            else -> feedback.playMove()
+            newState.statusCode == "QUEEN_COVERED" -> feedback.playBoxClaimed()
+            else -> Unit
         }
         _carromSession.value = current.copy(
             state = newState.copy(turnDeadlineMs = 0L, timeRemainingSec = CARROM_TURN_SECONDS),
             outcome = outcome,
             isAiThinking = false,
+            isAnimatingShot = false,
+            activePlayback = null,
+            lockedShooterSeat = null,
+            aiAimPreview = null,
             turnTimeRemainingSec = 0,
             turnTimeTotalSec = CARROM_TURN_SECONDS,
             turnDeadlineMs = 0L,
@@ -1367,7 +1521,6 @@ class GameSessionController(
             persistCarromSnapshot(newState, current.mode, current.difficulty, current.rules, nextSeq)
             scheduleCarromAiOrTimer()
         }
-        return true
     }
 
     private fun scheduleCarromAiOrTimer() {
@@ -1391,15 +1544,32 @@ class GameSessionController(
         if (seat.kind != SeatKind.COMPUTER) return
         aiJob?.cancel()
         aiJob = scope.launch {
-            _carromSession.value = _carromSession.value.copy(isAiThinking = true)
-            delay(650L)
+            _carromSession.value = _carromSession.value.copy(isAiThinking = true, aiAimPreview = null)
+            delay(380L)
             val chosen = withContext(Dispatchers.Default) {
                 carromAi.chooseMove(state, seat.seatIndex, current.difficulty)
             }
             if (!isSuspended) {
-                commitCarromMove(seat.seatIndex, chosen)
+                if (chosen is CarromMove.Shoot) {
+                    // Brief smooth aim preview before launching through identical 60 Hz playback pipeline
+                    _carromSession.value = _carromSession.value.copy(
+                        aiAimPreview = CarromAiAimPreview(
+                            seatIndex = seat.seatIndex,
+                            baselinePos = chosen.baselinePos,
+                            dirX = chosen.dirX,
+                            dirY = chosen.dirY,
+                            power = chosen.power,
+                        ),
+                    )
+                    delay(420L)
+                }
+                if (!isSuspended) {
+                    commitCarromMove(seat.seatIndex, chosen)
+                } else {
+                    _carromSession.value = _carromSession.value.copy(isAiThinking = false, aiAimPreview = null)
+                }
             } else {
-                _carromSession.value = _carromSession.value.copy(isAiThinking = false)
+                _carromSession.value = _carromSession.value.copy(isAiThinking = false, aiAimPreview = null)
             }
         }
     }
@@ -1711,10 +1881,13 @@ class GameSessionController(
         if (paused) {
             if (!wasSuspended) captureTimerForSuspend()
             cancelJobs()
+            _carromSession.value.activePlayback?.let { pending ->
+                finalizeCarromState(pending.finalState, clockMs())
+            }
             _session.value = _session.value.copy(isAiThinking = false)
-            _ludoSession.value = _ludoSession.value.copy(isAiThinking = false, isRolling = false)
-            _sholoSession.value = _sholoSession.value.copy(isAiThinking = false)
-            _carromSession.value = _carromSession.value.copy(isAiThinking = false)
+            _ludoSession.value = _ludoSession.value.copy(isAiThinking = false, isRolling = false, isAnimatingToken = false, activeMoveAnim = null)
+            _sholoSession.value = _sholoSession.value.copy(isAiThinking = false, isAnimatingJump = false)
+            _carromSession.value = _carromSession.value.copy(isAiThinking = false, isAnimatingShot = false, activePlayback = null, lockedShooterSeat = null, aiAimPreview = null)
             _chessSession.value = _chessSession.value.copy(isAiThinking = false)
             saveNowIfEligible()
         } else {
@@ -1731,10 +1904,13 @@ class GameSessionController(
         isBackgrounded = true
         if (!wasSuspended) captureTimerForSuspend()
         cancelJobs()
+        _carromSession.value.activePlayback?.let { pending ->
+            finalizeCarromState(pending.finalState, clockMs())
+        }
         _session.value = _session.value.copy(isAiThinking = false)
-        _ludoSession.value = _ludoSession.value.copy(isAiThinking = false, isRolling = false)
-        _sholoSession.value = _sholoSession.value.copy(isAiThinking = false)
-        _carromSession.value = _carromSession.value.copy(isAiThinking = false)
+        _ludoSession.value = _ludoSession.value.copy(isAiThinking = false, isRolling = false, isAnimatingToken = false, activeMoveAnim = null)
+        _sholoSession.value = _sholoSession.value.copy(isAiThinking = false, isAnimatingJump = false)
+        _carromSession.value = _carromSession.value.copy(isAiThinking = false, isAnimatingShot = false, activePlayback = null, lockedShooterSeat = null, aiAimPreview = null)
         _chessSession.value = _chessSession.value.copy(isAiThinking = false)
     }
 

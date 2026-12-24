@@ -426,4 +426,29 @@ class LudoEngine : GameEngine<LudoState, LudoMove> {
         lastMovedToken = state.lastMovedToken,
         statusCode = state.statusCode,
     )
+
+    companion object {
+        /**
+         * Returns the exact ordered sequence of board grid coordinates a token must hop across
+         * when advancing from [fromProgress] to [toProgress].
+         * - Leaving yard (-1 -> 0): returns a single entry containing the start square.
+         * - Moving along track/lane (p -> p + roll): returns strictly `roll` intermediate squares.
+         */
+        fun buildStepPath(
+            corner: Int,
+            tokenIndex: Int,
+            fromProgress: Int,
+            toProgress: Int,
+        ): List<GridCoord> {
+            if (toProgress <= fromProgress) return emptyList()
+            if (fromProgress < 0) {
+                return listOf(LudoState.coordinateForProgress(corner, tokenIndex, toProgress))
+            }
+            val result = ArrayList<GridCoord>(toProgress - fromProgress)
+            for (step in (fromProgress + 1)..toProgress) {
+                result.add(LudoState.coordinateForProgress(corner, tokenIndex, step))
+            }
+            return result
+        }
+    }
 }

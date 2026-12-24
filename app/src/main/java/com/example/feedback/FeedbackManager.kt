@@ -81,6 +81,57 @@ class FeedbackManager(context: Context) {
         vibratePattern(longArrayOf(0, 40, 60, 60, 60, 110))
     }
 
+    fun playWoodTick() {
+        if (soundEnabled) {
+            scope.launch { playTone(freqHz = 430.0, durationMs = 28, decay = 95.0, gain = 0.20f) }
+        }
+        vibrate(durationMs = 8, amplitude = 48)
+    }
+
+    fun playDiceSettle() {
+        if (soundEnabled) {
+            scope.launch { playTone(freqHz = 310.0, durationMs = 48, decay = 55.0, gain = 0.28f) }
+        }
+        vibrate(durationMs = 14, amplitude = 85)
+    }
+
+    fun playCaptureJump() {
+        if (soundEnabled) {
+            scope.launch {
+                playTone(freqHz = 260.0, durationMs = 52, decay = 48.0, gain = 0.30f)
+                playTone(freqHz = 480.0, durationMs = 42, decay = 55.0, gain = 0.24f)
+            }
+        }
+        vibrate(durationMs = 20, amplitude = 115)
+    }
+
+    fun playCarromClink(intensity: Float = 0.6f) {
+        val clamped = intensity.coerceIn(0.15f, 1.0f)
+        if (soundEnabled) {
+            scope.launch {
+                playTone(
+                    freqHz = 680.0 + clamped * 260.0,
+                    durationMs = 34,
+                    decay = 85.0,
+                    gain = 0.12f + clamped * 0.22f,
+                )
+            }
+        }
+        if (clamped >= 0.45f) {
+            vibrate(durationMs = (10 + (clamped * 12).toInt()).toLong(), amplitude = (45 + (clamped * 85).toInt()))
+        }
+    }
+
+    fun playCarromPocket() {
+        if (soundEnabled) {
+            scope.launch {
+                playTone(freqHz = 220.0, durationMs = 80, decay = 28.0, gain = 0.34f)
+                playTone(freqHz = 620.0, durationMs = 90, decay = 22.0, gain = 0.32f)
+            }
+        }
+        vibrate(durationMs = 28, amplitude = 155)
+    }
+
     private fun vibrate(durationMs: Long, amplitude: Int) {
         if (!vibrationEnabled) return
         scope.launch {

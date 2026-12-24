@@ -312,4 +312,78 @@ class CarromEngineTest {
         assertEquals(engine.stateChecksum(res.newState), engine.stateChecksum(restored))
         assertTrue(abs(restored.pieces.first().x - res.newState.pieces.first().x) < 1e-6)
     }
+
+    @Test
+    fun simulateShotProducesMonotonic60HzPlaybackWithValidEventsAndLockedShooter() {
+        val state = newState(CarromEngine.PRESET_CLASSIC)
+        val playback = engine.simulateShot(
+            state = state,
+            seatIndex = 0,
+            shot = CarromMove.Shoot(baselinePos = 0.5, dirX = 0.0, dirY = -1.0, power = 0.92),
+        )
+        assertNotNull("Valid shot must produce playback", playback)
+        val pb = playback!!
+        assertEquals("Shooter seat must remain locked to shooter", 0, pb.shooterSeatIndex)
+        assertTrue("Playback should have >= 10 frames", pb.frames.size >= 10)
+        assertTrue("Playback duration should be readable (0.1..8.0s)", pb.durationSec in 0.1..8.05)
+
+        // Verify strictly monotonic timestamps matching ~60 Hz
+        for (i in 1 until pb.frames.size) {
+            assertTrue(
+                "Frame timestamps must be strictly increasing at index $i",
+                pb.frames[i].timeSec > pb.frames[i - 1].timeSec,
+            )
+        }
+        assertTrue(
+            "Events frameIndex must stay in range",
+            pb.events.all { it.frameIndex in pb.frames.indices },
+        )
+        assertTrue(
+            "Direct break shot should emit at least one striker/coin collision event",
+            pb.events.any { it.type == CarromPlaybackEventType.STRIKER_HIT || it.type == CarromPlaybackEventType.COIN_HIT },
+        )
+
+        // Verify non-pocketed pieces in final frame align with finalState rest positions
+        val lastFrameById = pb.frames.last().pieces.associateBy { it.id }
+        for (piece in pb.finalState.pieces) {
+            if (piece.type == CarromCoinType.STRIKER || piece.pocketed) continue
+            val snap = lastFrameById[piece.id]
+            if (snap != null && !snap.pocketed) {
+                assertTrue("x mismatch for piece ${piece.id}", abs(snap.x - piece.x) < 1e-4)
+                assertTrue("y mismatch for piece ${piece.id}", abs(snap.y - piece.y) < 1e-4)
+            }
+        }
+    }
+
+    @Test
+    fun simulateShotPocketedCoinShrinksScaleAndAlphaToZero() {
+        val base = newState(CarromEngine.PRESET_CLASSIC)
+        val (px, py) = CarromGeometry.POCKETS[0] // Top-Left
+        val strikerPos = CarromGeometry.baselinePoint(0, 0.2)
+        val dirX = px - strikerPos.first
+        val dirY = py - strikerPos.second
+        val len = kotlin.math.hypot(dirX, dirY)
+        val ux = dirX / len
+        val uy = dirY / len
+        // Place a white coin directly along path close to top-left pocket
+        val targetCoin = CarromPiece(1, CarromCoinType.WHITE, px + (strikerPos.first - px) * 0.25, py + (strikerPos.second - py) * 0.25)
+        val customState = base.copy(
+            pieces = listOf(
+                targetCoin,
+                CarromPiece(CarromGeometry.STRIKER_ID, CarromCoinType.STRIKER, strikerPos.first, strikerPos.second),
+            ),
+        )
+        val pb = engine.simulateShot(
+            state = customState,
+            seatIndex = 0,
+            shot = CarromMove.Shoot(baselinePos = 0.2, dirX = ux, dirY = uy, power = 0.72),
+        )
+        assertNotNull(pb)
+        val pocketEvents = pb!!.events.filter { it.type == CarromPlaybackEventType.POCKET_COIN }
+        assertTrue("Target coin should emit POCKET_COIN event", pocketEvents.isNotEmpty())
+        val finalTarget = pb.frames.last().pieces.first { it.id == targetCoin.id }
+        assertTrue("Target coin must end pocketed", finalTarget.pocketed)
+        assertTrue("Pocketed coin scale should shrink near 0", finalTarget.scale <= 0.05)
+        assertTrue("Pocketed coin alpha should fade near 0", finalTarget.alpha <= 0.05)
+    }
 }

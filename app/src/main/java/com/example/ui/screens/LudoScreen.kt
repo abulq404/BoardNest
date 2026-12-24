@@ -5,6 +5,9 @@ import android.graphics.Bitmap
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -14,6 +17,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -27,21 +31,25 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.HelpOutline
+import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -50,19 +58,27 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextMeasurer
@@ -70,11 +86,11 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.app.session.LudoMoveAnimation
 import com.example.app.session.LudoSessionUiState
 import com.example.core.engine.MatchMode
 import com.example.core.engine.PlayerSeat
@@ -82,27 +98,44 @@ import com.example.core.engine.SeatKind
 import com.example.core.engine.TurnPhase
 import com.example.data.AppSettings
 import com.example.data.PlayerProfile
+import com.example.games.ludo.GridCoord
 import com.example.games.ludo.LudoBoardMetrics
 import com.example.games.ludo.LudoEngine
 import com.example.games.ludo.LudoHitResult
 import com.example.games.ludo.LudoHitTester
 import com.example.games.ludo.LudoState
-import com.example.ui.components.CountdownDieFrame
-import com.example.ui.components.PlayerAvatar
+import com.example.ui.components.LudoDice3D
 import com.example.ui.components.SettingsGearButton
 import com.example.ui.components.TurnToastPill
 import com.example.ui.theme.BnBackground
-import com.example.ui.theme.BnBorder
 import com.example.ui.theme.BnGold
 import com.example.ui.theme.BnSurface
-import com.example.ui.theme.BnSurfaceElevated
 import com.example.ui.theme.BnTextPrimary
 import com.example.ui.theme.BnTextSecondary
-import com.example.ui.theme.SeatColors
+import com.example.ui.theme.SeatCoral
+import com.example.ui.theme.SeatGold
 import com.example.ui.theme.SeatShapes
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
+
+// Classic high-contrast Ludo visual palette matching the reference layout:
+// TL Yellow/Gold, TR Red, BR Green, BL Blue (local user always bottom-left)
+private val LudoNavyCenter = Color(0xFF12326B)
+private val LudoNavyEdge = Color(0xFF0A1A3A)
+private val LudoYellow = Color(0xFFF0B608)
+private val LudoRed = Color(0xFFD63329)
+private val LudoGreen = Color(0xFF1D9640)
+private val LudoBlue = Color(0xFF1972C4)
+private val LudoLineDark = Color(0xFF1F2730)
+private val LudoPedestal = Color(0xFFD2D5DA)
+
+private fun ludoColorForVisualCorner(visualCorner: Int): Color = when (visualCorner.mod(4)) {
+    0 -> LudoYellow // Top-Left
+    1 -> LudoRed    // Top-Right
+    2 -> LudoGreen  // Bottom-Right
+    else -> LudoBlue // Bottom-Left (local user)
+}
 
 @Composable
 fun LudoScreen(
@@ -120,13 +153,16 @@ fun LudoScreen(
     isMultiplayer: Boolean = false,
     multiplayerOverlayTop: (@Composable () -> Unit)? = null,
     onOpenSettings: () -> Unit = {},
+    onDieSettled: () -> Unit = {},
 ) {
     val state = session.state
     if (state == null) {
-        androidx.compose.runtime.LaunchedEffect(Unit) { onExitZeroMove() }
+        LaunchedEffect(Unit) { onExitZeroMove() }
         return
     }
     val context = LocalContext.current
+    val density = LocalDensity.current
+    var showRulesDialog by remember { mutableStateOf(false) }
 
     DisposableEffect(Unit) {
         val window = (context as? Activity)?.window
@@ -140,22 +176,24 @@ fun LudoScreen(
 
     val safeLocalSeat = localSeatIndex.coerceIn(0, state.seats.lastIndex)
     val rotationStepsCW = LudoState.rotationStepsToBottomLeft(state.seatCorners[safeLocalSeat])
-    val currentSeat = state.seats.getOrNull(state.currentSeatIndex)
-    val activeColor = currentSeat?.let { SeatColors[it.colorIndex.mod(SeatColors.size)] } ?: BnGold
-    val isFaceToFace = !isMultiplayer && settings.faceToFaceEnabled && session.mode == MatchMode.PASS_AND_PLAY
-    val isLocalTurn = !isMultiplayer || state.currentSeatIndex == safeLocalSeat
-
+    val visualCornerForSeat: (Int) -> Int = { sIdx ->
+        LudoState.visualCorner(state.seatCorners[sIdx], rotationStepsCW)
+    }
     val seatForVisualCorner: (Int) -> PlayerSeat? = { visualCorner ->
         val logicalCorner = LudoState.logicalCornerForVisual(visualCorner, rotationStepsCW)
         val idx = state.seatCorners.indexOf(logicalCorner)
         if (idx >= 0) state.seats.getOrNull(idx) else null
     }
+    val currentVisualCorner = visualCornerForSeat(state.currentSeatIndex)
+    val activeColor = ludoColorForVisualCorner(currentVisualCorner)
+    val isFaceToFace = !isMultiplayer && settings.faceToFaceEnabled && session.mode == MatchMode.PASS_AND_PLAY
+    val isLocalTurn = !isMultiplayer || state.currentSeatIndex == safeLocalSeat
 
     val pulseTransition = rememberInfiniteTransition(label = "ludo_pulse")
     val pulse by pulseTransition.animateFloat(
-        initialValue = 0.90f,
-        targetValue = 1.15f,
-        animationSpec = infiniteRepeatable(tween(720), RepeatMode.Reverse),
+        initialValue = 0.92f,
+        targetValue = 1.14f,
+        animationSpec = infiniteRepeatable(tween(680, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "pulse_scale",
     )
 
@@ -164,837 +202,1088 @@ fun LudoScreen(
     var canvasHeight by remember { mutableIntStateOf(0) }
     var previewTokenIndex by remember { mutableStateOf<Int?>(null) }
 
+    // Drive step-by-step hop animation strictly in Compose using activeMoveAnim
+    val hopAnim = session.activeMoveAnim
+    val hopProgress = remember(hopAnim?.id) { Animatable(0f) }
+    val captureProgress = remember(hopAnim?.id) { Animatable(0f) }
+    val homeRingProgress = remember(hopAnim?.id) { Animatable(0f) }
+
+    LaunchedEffect(hopAnim?.id) {
+        if (hopAnim != null && hopAnim.path.isNotEmpty()) {
+            hopProgress.snapTo(0f)
+            val totalSteps = hopAnim.path.size
+            val stepMs = if (hopAnim.fromYard) 240 else 160
+            hopProgress.animateTo(
+                targetValue = totalSteps.toFloat(),
+                animationSpec = tween(durationMillis = totalSteps * stepMs, easing = LinearEasing),
+            )
+            if (hopAnim.capturedVictims.isNotEmpty()) {
+                captureProgress.snapTo(0f)
+                captureProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 580, easing = FastOutSlowInEasing),
+                )
+            } else if (hopAnim.toHome) {
+                homeRingProgress.snapTo(0f)
+                homeRingProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                )
+            }
+        }
+    }
+
     val latestState by rememberUpdatedState(state)
     val latestOnTokenTap by rememberUpdatedState(onTokenTap)
     val latestOnBlocked by rememberUpdatedState(onBlockedTap)
-    val latestIsAi by rememberUpdatedState(session.isAiThinking || session.isRolling)
+    val latestBlockedInput by rememberUpdatedState(session.isAiThinking || session.isRolling || session.isAnimatingToken)
     val latestIsLocalTurn by rememberUpdatedState(isLocalTurn)
     val latestRotationStepsCW by rememberUpdatedState(rotationStepsCW)
 
+    val currentSeat = state.seats.getOrNull(state.currentSeatIndex)
     val statusText = when {
         session.bannerCode == "TRIPLE_SIX" -> stringResource(R.string.ludo_triple_six)
         session.bannerCode == "NO_MOVES" -> stringResource(R.string.ludo_no_moves)
+        session.bannerCode == "CAPTURED" -> "Captured! Bonus roll"
+        session.bannerCode == "HOME" -> "Home! Bonus roll"
         session.bannerCode == "BONUS_TURN" -> stringResource(R.string.bonus_turn)
         session.isAiThinking -> stringResource(R.string.thinking)
-        state.phase == TurnPhase.WAITING_FOR_ROLL && currentSeat?.kind == SeatKind.HUMAN -> stringResource(R.string.ludo_tap_die)
-        state.phase == TurnPhase.WAITING_FOR_MOVE && currentSeat?.kind == SeatKind.HUMAN -> stringResource(R.string.ludo_choose_token)
+        state.phase == TurnPhase.WAITING_FOR_ROLL && currentSeat?.kind == SeatKind.HUMAN && !session.isRolling -> stringResource(R.string.ludo_tap_die)
+        state.phase == TurnPhase.WAITING_FOR_MOVE && currentSeat?.kind == SeatKind.HUMAN && !session.isAnimatingToken -> stringResource(R.string.ludo_choose_token)
         else -> ""
     }
 
-    Column(
+    val hopLiftMaxPx = with(density) { 11.dp.toPx() }
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(BnBackground)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(LudoNavyCenter, LudoNavyEdge),
+                    radius = 1200f,
+                ),
+            ),
     ) {
-        if (multiplayerOverlayTop != null) {
-            Box(modifier = Modifier.widthIn(max = 540.dp)) {
-                multiplayerOverlayTop()
+        // Subtle geometric royal-navy diamond backdrop pattern
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val step = 64.dp.toPx()
+            val stroke = Color.White.copy(alpha = 0.032f)
+            var y = 0f
+            while (y < size.height + step) {
+                var x = 0f
+                while (x < size.width + step) {
+                    val p = Path().apply {
+                        moveTo(x, y - step * 0.4f)
+                        lineTo(x + step * 0.4f, y)
+                        lineTo(x, y + step * 0.4f)
+                        lineTo(x - step * 0.4f, y)
+                        close()
+                    }
+                    drawPath(p, color = stroke, style = Stroke(width = 1.dp.toPx()))
+                    x += step
+                }
+                y += step
             }
         }
-        // Minimal top header: turn label + Pause button
-        Row(
+
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 540.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+                .fillMaxSize()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text(
-                text = currentSeat?.let { stringResource(R.string.turn_label, it.name) } ?: "",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = activeColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
+            if (multiplayerOverlayTop != null) {
+                Box(modifier = Modifier.widthIn(max = 540.dp)) {
+                    multiplayerOverlayTop()
+                }
+            }
+
+            // Slim 48dp top utility bar: Left Menu/Pause, Right Help (?) + 4dp + Dark Settings Gear
             Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .widthIn(max = 540.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                SettingsGearButton(
-                    onClick = onOpenSettings,
-                    visualSize = 40.dp,
-                    iconSize = 19.dp,
-                    tag = "ludo_settings_icon_button",
-                )
                 IconButton(
                     onClick = onPause,
                     modifier = Modifier
-                        .clip(CircleShape)
-                        .background(BnSurface)
-                        .border(1.dp, BnBorder, CircleShape)
+                        .size(48.dp)
                         .testTag("ludo_pause_button"),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Pause,
-                        contentDescription = stringResource(R.string.pause),
-                        tint = BnTextPrimary,
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(6.dp))
-
-        // Top corner pods anchored directly over TL (0) and TR (1) home yards
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 540.dp)
-                .padding(horizontal = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Bottom,
-        ) {
-            val tlSeat = seatForVisualCorner(0)
-            val trSeat = seatForVisualCorner(1)
-            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                if (tlSeat != null) {
-                    LudoCornerPod(
-                        seat = tlSeat,
-                        homeCount = state.homeCount(tlSeat.seatIndex),
-                        isActive = state.currentSeatIndex == tlSeat.seatIndex,
-                        canRoll = state.currentSeatIndex == tlSeat.seatIndex &&
-                            state.phase == TurnPhase.WAITING_FOR_ROLL &&
-                            tlSeat.kind == SeatKind.HUMAN &&
-                            !session.isRolling && !session.isAiThinking,
-                        isRolling = session.isRolling && state.currentSeatIndex == tlSeat.seatIndex,
-                        dieValue = if (state.currentSeatIndex == tlSeat.seatIndex) {
-                            state.currentRoll ?: session.dieDisplayValue
-                        } else null,
-                        remainingSec = if (state.currentSeatIndex == tlSeat.seatIndex) session.turnTimeRemainingSec else 0,
-                        totalSec = if (state.currentSeatIndex == tlSeat.seatIndex) session.turnTimeTotalSec else 0,
-                        alignRight = false,
-                        rotated = isFaceToFace,
-                        showColorBlindMark = settings.colorBlindMarksEnabled,
-                        avatarBitmap = if (tlSeat.seatIndex == 0 && tlSeat.kind == SeatKind.HUMAN) avatarBitmap else null,
-                        profileStyleIndex = profile.avatarStyleIndex,
-                        onRoll = { if (isLocalTurn) onRollDie() },
-                    )
-                }
-            }
-
-            // Center compact toast / status indicator between top pods
-            Box(
-                modifier = Modifier
-                    .padding(horizontal = 4.dp)
-                    .widthIn(max = 180.dp)
-                    .height(34.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (session.toastMessageKey != null) {
-                    TurnToastPill(
-                        toastMessageKey = session.toastMessageKey,
-                        accentColor = activeColor,
-                    )
-                } else {
-                    androidx.compose.animation.AnimatedVisibility(
-                        visible = statusText.isNotEmpty(),
-                        enter = fadeIn(tween(150)),
-                        exit = fadeOut(tween(120)),
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF142442))
+                            .border(1.dp, Color(0xFF284270), RoundedCornerShape(12.dp)),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = BnSurface,
-                            border = BorderStroke(1.dp, activeColor.copy(alpha = 0.55f)),
+                        Icon(
+                            imageVector = Icons.Rounded.Menu,
+                            contentDescription = stringResource(R.string.pause),
+                            tint = BnTextPrimary,
+                            modifier = Modifier.size(21.dp),
+                        )
+                    }
+                }
+
+                // Compact live status badge in center
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (session.toastMessageKey != null) {
+                        TurnToastPill(
+                            toastMessageKey = session.toastMessageKey,
+                            accentColor = activeColor,
+                        )
+                    } else {
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = statusText.isNotEmpty(),
+                            enter = fadeIn(tween(140)),
+                            exit = fadeOut(tween(120)),
                         ) {
-                            Text(
-                                text = statusText,
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                                color = activeColor,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color(0xFF0E1D3B).copy(alpha = 0.88f),
+                                border = BorderStroke(1.dp, activeColor.copy(alpha = 0.65f)),
+                            ) {
+                                Text(
+                                    text = statusText,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = BnTextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    IconButton(
+                        onClick = { showRulesDialog = true },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("ludo_help_button"),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFF142442))
+                                .border(1.dp, Color(0xFF284270), RoundedCornerShape(12.dp)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.HelpOutline,
+                                contentDescription = stringResource(R.string.how_to_play),
+                                tint = BnTextSecondary,
+                                modifier = Modifier.size(20.dp),
                             )
                         }
+                    }
+                    SettingsGearButton(
+                        onClick = onOpenSettings,
+                        visualSize = 40.dp,
+                        iconSize = 19.dp,
+                        tag = "ludo_settings_icon_button",
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // Top external corner Avatar + side-by-side 3D Dice Boxes (TL Yellow / TR Red)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 540.dp)
+                    .padding(horizontal = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val tlSeat = seatForVisualCorner(0)
+                val trSeat = seatForVisualCorner(1)
+                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (tlSeat != null) {
+                        LudoExternalSeatPod(
+                            seat = tlSeat,
+                            accentColor = ludoColorForVisualCorner(0),
+                            isActive = state.currentSeatIndex == tlSeat.seatIndex,
+                            canRoll = state.currentSeatIndex == tlSeat.seatIndex &&
+                                state.phase == TurnPhase.WAITING_FOR_ROLL &&
+                                tlSeat.kind == SeatKind.HUMAN &&
+                                !session.isRolling && !session.isAiThinking && !session.isAnimatingToken,
+                            isRolling = session.isRolling && state.currentSeatIndex == tlSeat.seatIndex,
+                            dieValue = if (state.currentSeatIndex == tlSeat.seatIndex) {
+                                if (session.isRolling) session.dieDisplayValue else (state.currentRoll ?: session.dieDisplayValue)
+                            } else 6,
+                            rollTriggerKey = session.rollTriggerKey,
+                            remainingSec = if (state.currentSeatIndex == tlSeat.seatIndex) session.turnTimeRemainingSec else 0,
+                            totalSec = if (state.currentSeatIndex == tlSeat.seatIndex) session.turnTimeTotalSec else 0,
+                            alignRight = false,
+                            rotated = isFaceToFace,
+                            avatarBitmap = if (tlSeat.seatIndex == 0 && tlSeat.kind == SeatKind.HUMAN) avatarBitmap else null,
+                            onRoll = { if (isLocalTurn) onRollDie() },
+                            onDieSettled = onDieSettled,
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                    if (trSeat != null) {
+                        LudoExternalSeatPod(
+                            seat = trSeat,
+                            accentColor = ludoColorForVisualCorner(1),
+                            isActive = state.currentSeatIndex == trSeat.seatIndex,
+                            canRoll = state.currentSeatIndex == trSeat.seatIndex &&
+                                state.phase == TurnPhase.WAITING_FOR_ROLL &&
+                                trSeat.kind == SeatKind.HUMAN &&
+                                !session.isRolling && !session.isAiThinking && !session.isAnimatingToken,
+                            isRolling = session.isRolling && state.currentSeatIndex == trSeat.seatIndex,
+                            dieValue = if (state.currentSeatIndex == trSeat.seatIndex) {
+                                if (session.isRolling) session.dieDisplayValue else (state.currentRoll ?: session.dieDisplayValue)
+                            } else 6,
+                            rollTriggerKey = session.rollTriggerKey,
+                            remainingSec = if (state.currentSeatIndex == trSeat.seatIndex) session.turnTimeRemainingSec else 0,
+                            totalSec = if (state.currentSeatIndex == trSeat.seatIndex) session.turnTimeTotalSec else 0,
+                            alignRight = true,
+                            rotated = isFaceToFace,
+                            avatarBitmap = if (trSeat.seatIndex == 0 && trSeat.kind == SeatKind.HUMAN) avatarBitmap else null,
+                            onRoll = { if (isLocalTurn) onRollDie() },
+                            onDieSettled = onDieSettled,
+                        )
                     }
                 }
             }
 
-            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                if (trSeat != null) {
-                    LudoCornerPod(
-                        seat = trSeat,
-                        homeCount = state.homeCount(trSeat.seatIndex),
-                        isActive = state.currentSeatIndex == trSeat.seatIndex,
-                        canRoll = state.currentSeatIndex == trSeat.seatIndex &&
-                            state.phase == TurnPhase.WAITING_FOR_ROLL &&
-                            trSeat.kind == SeatKind.HUMAN &&
-                            !session.isRolling && !session.isAiThinking,
-                        isRolling = session.isRolling && state.currentSeatIndex == trSeat.seatIndex,
-                        dieValue = if (state.currentSeatIndex == trSeat.seatIndex) {
-                            state.currentRoll ?: session.dieDisplayValue
-                        } else null,
-                        remainingSec = if (state.currentSeatIndex == trSeat.seatIndex) session.turnTimeRemainingSec else 0,
-                        totalSec = if (state.currentSeatIndex == trSeat.seatIndex) session.turnTimeTotalSec else 0,
-                        alignRight = true,
-                        rotated = isFaceToFace,
-                        showColorBlindMark = settings.colorBlindMarksEnabled,
-                        avatarBitmap = if (trSeat.seatIndex == 0 && trSeat.kind == SeatKind.HUMAN) avatarBitmap else null,
-                        profileStyleIndex = profile.avatarStyleIndex,
-                        onRoll = { if (isLocalTurn) onRollDie() },
-                    )
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // Main Classic White 15x15 Ludo Board framed crisply
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .widthIn(max = 540.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color.White,
+                    border = BorderStroke(2.5.dp, Color(0xFF0A162D)),
+                    shadowElevation = 14.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1f),
+                ) {
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(3.dp)
+                            .testTag("ludo_board_canvas")
+                            .onSizeChanged {
+                                canvasWidth = it.width
+                                canvasHeight = it.height
+                            }
+                            .pointerInput(Unit) {
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                    if (latestBlockedInput) return@awaitEachGesture
+                                    val s = latestState
+                                    if (s.phase != TurnPhase.WAITING_FOR_MOVE) return@awaitEachGesture
+                                    if (!latestIsLocalTurn) return@awaitEachGesture
+                                    val seat = s.seats.getOrNull(s.currentSeatIndex) ?: return@awaitEachGesture
+                                    if (seat.kind != SeatKind.HUMAN) return@awaitEachGesture
+                                    val metrics = LudoBoardMetrics.fromCanvas(
+                                        width = canvasWidth.toFloat(),
+                                        height = canvasHeight.toFloat(),
+                                        paddingFraction = 0.005f,
+                                        rotationStepsCW = latestRotationStepsCW,
+                                    )
+                                    val primaryId = down.id
+                                    val hit = LudoHitTester.hitTestToken(down.position.x, down.position.y, metrics, s, seat.seatIndex, engine)
+                                    when (hit) {
+                                        is LudoHitResult.ValidToken -> {
+                                            previewTokenIndex = hit.tokenIndex
+                                            down.consume()
+                                            var activeCandidate: Int? = hit.tokenIndex
+                                            while (true) {
+                                                val event = awaitPointerEvent()
+                                                val change = event.changes.firstOrNull { it.id == primaryId } ?: break
+                                                if (!change.pressed) {
+                                                    if (activeCandidate != null) {
+                                                        latestOnTokenTap(activeCandidate)
+                                                    }
+                                                    previewTokenIndex = null
+                                                    break
+                                                }
+                                                val reHit = LudoHitTester.hitTestToken(change.position.x, change.position.y, metrics, s, seat.seatIndex, engine)
+                                                activeCandidate = if (reHit is LudoHitResult.ValidToken && reHit.tokenIndex == hit.tokenIndex) {
+                                                    hit.tokenIndex
+                                                } else {
+                                                    null
+                                                }
+                                                previewTokenIndex = activeCandidate
+                                            }
+                                        }
+                                        LudoHitResult.BlockedToken -> latestOnBlocked()
+                                        LudoHitResult.None -> Unit
+                                    }
+                                }
+                            },
+                    ) {
+                        val metrics = LudoBoardMetrics.fromCanvas(
+                            width = size.width,
+                            height = size.height,
+                            paddingFraction = 0.005f,
+                            rotationStepsCW = rotationStepsCW,
+                        )
+                        drawReferenceLudoBoard(
+                            metrics = metrics,
+                            state = state,
+                            engine = engine,
+                            seatForVisualCorner = seatForVisualCorner,
+                            pulseScale = pulse,
+                            previewTokenIndex = previewTokenIndex,
+                            moveHints = settings.moveHintsEnabled,
+                            colorBlindMarks = settings.colorBlindMarksEnabled,
+                            textMeasurer = textMeasurer,
+                            hopAnim = hopAnim,
+                            hopProgress = hopProgress.value,
+                            captureProgress = captureProgress.value,
+                            homeRingProgress = homeRingProgress.value,
+                            hopLiftMaxPx = hopLiftMaxPx,
+                        )
+                    }
                 }
             }
-        }
 
-        Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
-        // Spacious elevated 15x15 Cross Board Canvas
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .widthIn(max = 540.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = Color(0xFF151E28),
-                border = BorderStroke(1.5.dp, Color(0xFF2E3E4E)),
-                shadowElevation = 10.dp,
+            // Bottom external corner Avatar + side-by-side 3D Dice Boxes (BL Blue / BR Green)
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(1f),
+                    .widthIn(max = 540.dp)
+                    .padding(horizontal = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Canvas(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(6.dp)
-                        .testTag("ludo_board_canvas")
-                        .onSizeChanged {
-                            canvasWidth = it.width
-                            canvasHeight = it.height
-                        }
-                        .pointerInput(Unit) {
-                            awaitEachGesture {
-                                val down = awaitFirstDown(requireUnconsumed = false)
-                                if (latestIsAi) return@awaitEachGesture
-                                val s = latestState
-                                if (s.phase != TurnPhase.WAITING_FOR_MOVE) return@awaitEachGesture
-                                if (!latestIsLocalTurn) return@awaitEachGesture
-                                val seat = s.seats.getOrNull(s.currentSeatIndex) ?: return@awaitEachGesture
-                                if (seat.kind != SeatKind.HUMAN) return@awaitEachGesture
-                                val metrics = LudoBoardMetrics.fromCanvas(
-                                    width = canvasWidth.toFloat(),
-                                    height = canvasHeight.toFloat(),
-                                    paddingFraction = 0.008f,
-                                    rotationStepsCW = latestRotationStepsCW,
-                                )
-                                val primaryId = down.id
-                                val hit = LudoHitTester.hitTestToken(down.position.x, down.position.y, metrics, s, seat.seatIndex, engine)
-                                when (hit) {
-                                    is LudoHitResult.ValidToken -> {
-                                        previewTokenIndex = hit.tokenIndex
-                                        down.consume()
-                                        var activeCandidate: Int? = hit.tokenIndex
-                                        while (true) {
-                                            val event = awaitPointerEvent()
-                                            val change = event.changes.firstOrNull { it.id == primaryId } ?: break
-                                            if (!change.pressed) {
-                                                if (activeCandidate != null) {
-                                                    latestOnTokenTap(activeCandidate)
-                                                }
-                                                previewTokenIndex = null
-                                                break
-                                            }
-                                            val reHit = LudoHitTester.hitTestToken(change.position.x, change.position.y, metrics, s, seat.seatIndex, engine)
-                                            activeCandidate = if (reHit is LudoHitResult.ValidToken && reHit.tokenIndex == hit.tokenIndex) {
-                                                hit.tokenIndex
-                                            } else {
-                                                null
-                                            }
-                                            previewTokenIndex = activeCandidate
-                                        }
-                                    }
-                                    LudoHitResult.BlockedToken -> latestOnBlocked()
-                                    LudoHitResult.None -> Unit
-                                }
-                            }
-                        },
-                ) {
-                    val metrics = LudoBoardMetrics.fromCanvas(
-                        width = size.width,
-                        height = size.height,
-                        paddingFraction = 0.008f,
-                        rotationStepsCW = rotationStepsCW,
-                    )
-                    drawLudoBoard(
-                        metrics = metrics,
-                        state = state,
-                        engine = engine,
-                        pulseScale = pulse,
-                        previewTokenIndex = previewTokenIndex,
-                        moveHints = settings.moveHintsEnabled,
-                        colorBlindMarks = settings.colorBlindMarksEnabled,
-                        textMeasurer = textMeasurer,
-                    )
+                val blSeat = seatForVisualCorner(3)
+                val brSeat = seatForVisualCorner(2)
+                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (blSeat != null) {
+                        LudoExternalSeatPod(
+                            seat = blSeat,
+                            accentColor = ludoColorForVisualCorner(3),
+                            isActive = state.currentSeatIndex == blSeat.seatIndex,
+                            canRoll = state.currentSeatIndex == blSeat.seatIndex &&
+                                state.phase == TurnPhase.WAITING_FOR_ROLL &&
+                                blSeat.kind == SeatKind.HUMAN &&
+                                !session.isRolling && !session.isAiThinking && !session.isAnimatingToken,
+                            isRolling = session.isRolling && state.currentSeatIndex == blSeat.seatIndex,
+                            dieValue = if (state.currentSeatIndex == blSeat.seatIndex) {
+                                if (session.isRolling) session.dieDisplayValue else (state.currentRoll ?: session.dieDisplayValue)
+                            } else 6,
+                            rollTriggerKey = session.rollTriggerKey,
+                            remainingSec = if (state.currentSeatIndex == blSeat.seatIndex) session.turnTimeRemainingSec else 0,
+                            totalSec = if (state.currentSeatIndex == blSeat.seatIndex) session.turnTimeTotalSec else 0,
+                            alignRight = false,
+                            rotated = false,
+                            avatarBitmap = if (blSeat.seatIndex == 0 && blSeat.kind == SeatKind.HUMAN) avatarBitmap else null,
+                            onRoll = { if (isLocalTurn) onRollDie() },
+                            onDieSettled = onDieSettled,
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                    if (brSeat != null) {
+                        LudoExternalSeatPod(
+                            seat = brSeat,
+                            accentColor = ludoColorForVisualCorner(2),
+                            isActive = state.currentSeatIndex == brSeat.seatIndex,
+                            canRoll = state.currentSeatIndex == brSeat.seatIndex &&
+                                state.phase == TurnPhase.WAITING_FOR_ROLL &&
+                                brSeat.kind == SeatKind.HUMAN &&
+                                !session.isRolling && !session.isAiThinking && !session.isAnimatingToken,
+                            isRolling = session.isRolling && state.currentSeatIndex == brSeat.seatIndex,
+                            dieValue = if (state.currentSeatIndex == brSeat.seatIndex) {
+                                if (session.isRolling) session.dieDisplayValue else (state.currentRoll ?: session.dieDisplayValue)
+                            } else 6,
+                            rollTriggerKey = session.rollTriggerKey,
+                            remainingSec = if (state.currentSeatIndex == brSeat.seatIndex) session.turnTimeRemainingSec else 0,
+                            totalSec = if (state.currentSeatIndex == brSeat.seatIndex) session.turnTimeTotalSec else 0,
+                            alignRight = true,
+                            rotated = false,
+                            avatarBitmap = if (brSeat.seatIndex == 0 && brSeat.kind == SeatKind.HUMAN) avatarBitmap else null,
+                            onRoll = { if (isLocalTurn) onRollDie() },
+                            onDieSettled = onDieSettled,
+                        )
+                    }
                 }
             }
+            Spacer(modifier = Modifier.height(6.dp))
         }
+    }
 
-        Spacer(modifier = Modifier.height(6.dp))
-
-        // Bottom corner pods anchored snugly under BL (3) and BR (2) home yards
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 540.dp)
-                .padding(horizontal = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Top,
-        ) {
-            val blSeat = seatForVisualCorner(3)
-            val brSeat = seatForVisualCorner(2)
-            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                if (blSeat != null) {
-                    LudoCornerPod(
-                        seat = blSeat,
-                        homeCount = state.homeCount(blSeat.seatIndex),
-                        isActive = state.currentSeatIndex == blSeat.seatIndex,
-                        canRoll = state.currentSeatIndex == blSeat.seatIndex &&
-                            state.phase == TurnPhase.WAITING_FOR_ROLL &&
-                            blSeat.kind == SeatKind.HUMAN &&
-                            !session.isRolling && !session.isAiThinking,
-                        isRolling = session.isRolling && state.currentSeatIndex == blSeat.seatIndex,
-                        dieValue = if (state.currentSeatIndex == blSeat.seatIndex) {
-                            state.currentRoll ?: session.dieDisplayValue
-                        } else null,
-                        remainingSec = if (state.currentSeatIndex == blSeat.seatIndex) session.turnTimeRemainingSec else 0,
-                        totalSec = if (state.currentSeatIndex == blSeat.seatIndex) session.turnTimeTotalSec else 0,
-                        alignRight = false,
-                        rotated = false,
-                        showColorBlindMark = settings.colorBlindMarksEnabled,
-                        avatarBitmap = if (blSeat.seatIndex == 0 && blSeat.kind == SeatKind.HUMAN) avatarBitmap else null,
-                        profileStyleIndex = profile.avatarStyleIndex,
-                        onRoll = { if (isLocalTurn) onRollDie() },
-                    )
+    if (showRulesDialog) {
+        AlertDialog(
+            onDismissRequest = { showRulesDialog = false },
+            containerColor = BnSurface,
+            title = {
+                Text(
+                    text = stringResource(R.string.ludo_rules_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = BnGold,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.ludo_rules_1), style = MaterialTheme.typography.bodyMedium, color = BnTextPrimary)
+                    Text(stringResource(R.string.ludo_rules_2), style = MaterialTheme.typography.bodyMedium, color = BnTextPrimary)
+                    Text(stringResource(R.string.ludo_rules_3), style = MaterialTheme.typography.bodyMedium, color = BnTextPrimary)
+                    Text(stringResource(R.string.ludo_rules_4), style = MaterialTheme.typography.bodyMedium, color = BnTextPrimary)
                 }
-            }
-            Spacer(modifier = Modifier.width(12.dp))
-            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                if (brSeat != null) {
-                    LudoCornerPod(
-                        seat = brSeat,
-                        homeCount = state.homeCount(brSeat.seatIndex),
-                        isActive = state.currentSeatIndex == brSeat.seatIndex,
-                        canRoll = state.currentSeatIndex == brSeat.seatIndex &&
-                            state.phase == TurnPhase.WAITING_FOR_ROLL &&
-                            brSeat.kind == SeatKind.HUMAN &&
-                            !session.isRolling && !session.isAiThinking,
-                        isRolling = session.isRolling && state.currentSeatIndex == brSeat.seatIndex,
-                        dieValue = if (state.currentSeatIndex == brSeat.seatIndex) {
-                            state.currentRoll ?: session.dieDisplayValue
-                        } else null,
-                        remainingSec = if (state.currentSeatIndex == brSeat.seatIndex) session.turnTimeRemainingSec else 0,
-                        totalSec = if (state.currentSeatIndex == brSeat.seatIndex) session.turnTimeTotalSec else 0,
-                        alignRight = true,
-                        rotated = false,
-                        showColorBlindMark = settings.colorBlindMarksEnabled,
-                        avatarBitmap = if (brSeat.seatIndex == 0 && brSeat.kind == SeatKind.HUMAN) avatarBitmap else null,
-                        profileStyleIndex = profile.avatarStyleIndex,
-                        onRoll = { if (isLocalTurn) onRollDie() },
-                    )
+            },
+            confirmButton = {
+                TextButton(onClick = { showRulesDialog = false }) {
+                    Text(stringResource(R.string.close), color = BnGold)
                 }
-            }
-        }
-        Spacer(modifier = Modifier.height(6.dp))
+            },
+        )
     }
 }
 
 @Composable
-private fun LudoCornerPod(
+private fun LudoExternalSeatPod(
     seat: PlayerSeat,
-    homeCount: Int,
+    accentColor: Color,
     isActive: Boolean,
     canRoll: Boolean,
     isRolling: Boolean,
-    dieValue: Int?,
+    dieValue: Int,
+    rollTriggerKey: Int,
     remainingSec: Int,
     totalSec: Int,
     alignRight: Boolean,
     rotated: Boolean,
-    showColorBlindMark: Boolean,
     avatarBitmap: Bitmap?,
-    profileStyleIndex: Int,
     onRoll: () -> Unit,
+    onDieSettled: () -> Unit,
 ) {
-    val seatColor = SeatColors[seat.colorIndex.mod(SeatColors.size)]
-    val horizAlign = if (alignRight) Alignment.End else Alignment.Start
+    val activeAlpha = if (isActive) 1f else 0.42f
+    val showCountdownBadge = isActive && remainingSec in 1..10
+    val ringColor = when {
+        remainingSec in 1..5 -> SeatCoral
+        remainingSec in 6..10 -> SeatGold
+        else -> accentColor
+    }
+    val fraction = if (isActive && totalSec > 0 && remainingSec > 0) {
+        (remainingSec.toFloat() / totalSec.toFloat()).coerceIn(0f, 1f)
+    } else 0f
 
-    Column(
-        modifier = Modifier
-            .graphicsLayer { rotationZ = if (rotated) 180f else 0f }
-            .testTag("ludo_pod_${seat.seatIndex}"),
-        horizontalAlignment = horizAlign,
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            if (!alignRight) {
-                PlayerAvatar(
-                    displayName = seat.name,
-                    ringColor = if (isActive) seatColor else seatColor.copy(alpha = 0.50f),
-                    avatarBitmap = avatarBitmap,
-                    styleIndex = if (seat.seatIndex == 0) profileStyleIndex else seat.colorIndex,
-                    size = 28.dp,
-                )
-            }
-            CountdownDieFrame(
-                dieValue = dieValue,
-                seatColor = seatColor,
-                isActive = isActive,
-                canRoll = canRoll,
-                isRolling = isRolling,
-                remainingSec = remainingSec,
-                totalSec = totalSec,
-                onRoll = onRoll,
-                testTag = "ludo_die_${seat.seatIndex}",
-            )
-            if (alignRight) {
-                PlayerAvatar(
-                    displayName = seat.name,
-                    ringColor = if (isActive) seatColor else seatColor.copy(alpha = 0.50f),
-                    avatarBitmap = avatarBitmap,
-                    styleIndex = if (seat.seatIndex == 0) profileStyleIndex else seat.colorIndex,
-                    size = 28.dp,
-                )
-            }
-        }
-        Spacer(modifier = Modifier.height(3.dp))
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            val nameText = if (showColorBlindMark) {
-                "${SeatShapes[seat.colorIndex.mod(SeatShapes.size)]} ${seat.name}"
-            } else {
-                seat.name
-            }
-            Text(
-                text = nameText,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 11.sp,
-                    fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
+    val avatarBox: @Composable () -> Unit = {
+        Box(
+            modifier = Modifier
+                .size(52.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (isActive) Color(0xFF142A52) else Color(0xFF0E1B33))
+                .border(
+                    width = if (isActive) 2.2.dp else 1.dp,
+                    color = if (isActive) accentColor else Color(0xFF28406B),
+                    shape = RoundedCornerShape(12.dp),
                 ),
-                color = if (isActive) BnTextPrimary else BnTextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = if (alignRight) TextAlign.End else TextAlign.Start,
-                modifier = Modifier.widthIn(max = 76.dp),
-            )
-            // Compact 4-dot home-progress indicator
-            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                repeat(LudoState.TOKENS_PER_SEAT) { i ->
-                    Box(
-                        modifier = Modifier
-                            .size(5.dp)
-                            .clip(CircleShape)
-                            .background(if (i < homeCount) seatColor else BnBorder),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (avatarBitmap != null) {
+                Image(
+                    bitmap = avatarBitmap.asImageBitmap(),
+                    contentDescription = seat.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                // Crisp high-contrast monogram (no green tint glitch!)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(accentColor.copy(alpha = 0.28f), Color(0xFF0E1D3A)),
+                            ),
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = seat.name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "P",
+                        color = Color.White,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
                     )
                 }
             }
         }
     }
+
+    val diceBox: @Composable () -> Unit = {
+        Box(
+            modifier = Modifier.size(58.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (isActive && totalSec > 0 && remainingSec > 0) {
+                Canvas(modifier = Modifier.matchParentSize()) {
+                    val strokePx = 2.6.dp.toPx()
+                    val pad = strokePx / 2f
+                    val rrPath = Path().apply {
+                        addRoundRect(
+                            RoundRect(
+                                left = pad,
+                                top = pad,
+                                right = size.width - pad,
+                                bottom = size.height - pad,
+                                cornerRadius = CornerRadius(14.dp.toPx(), 14.dp.toPx()),
+                            ),
+                        )
+                    }
+                    drawPath(rrPath, color = Color.White.copy(alpha = 0.14f), style = Stroke(width = strokePx))
+                    val pm = PathMeasure()
+                    pm.setPath(rrPath, false)
+                    val seg = Path()
+                    pm.getSegment(0f, pm.length * fraction, seg, true)
+                    drawPath(seg, color = ringColor, style = Stroke(width = strokePx, cap = StrokeCap.Round))
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = if (isActive) Color(0xFF1A315E) else Color(0xFF0E1C36),
+                border = BorderStroke(if (canRoll) 1.8.dp else 1.dp, if (canRoll) accentColor else Color(0xFF28406B)),
+                modifier = Modifier.size(52.dp),
+            ) {
+                LudoDice3D(
+                    targetValue = dieValue,
+                    rollTriggerKey = rollTriggerKey,
+                    isRolling = isRolling,
+                    isActive = isActive,
+                    canRoll = canRoll,
+                    accentColor = accentColor,
+                    onRoll = onRoll,
+                    onSettle = onDieSettled,
+                    size = 50.dp,
+                    testTag = if (isActive) "ludo_die_active" else "ludo_die_seat_${seat.seatIndex}",
+                )
+            }
+
+            AnimatedVisibility(
+                visible = showCountdownBadge,
+                enter = fadeIn(tween(150)),
+                exit = fadeOut(tween(120)),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = 4.dp, y = (-4).dp),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = ringColor,
+                ) {
+                    Text(
+                        text = remainingSec.toString(),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = BnBackground,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                    )
+                }
+            }
+        }
+    }
+
+    Row(
+        modifier = Modifier
+            .graphicsLayer {
+                rotationZ = if (rotated) 180f else 0f
+                alpha = activeAlpha
+            }
+            .testTag("ludo_seat_pod_${seat.seatIndex}"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (alignRight) {
+            diceBox()
+            avatarBox()
+        } else {
+            avatarBox()
+            diceBox()
+        }
+    }
 }
 
-private fun DrawScope.drawLudoBoard(
+private fun DrawScope.drawReferenceLudoBoard(
     metrics: LudoBoardMetrics,
     state: LudoState,
     engine: LudoEngine,
+    seatForVisualCorner: (Int) -> PlayerSeat?,
     pulseScale: Float,
     previewTokenIndex: Int?,
     moveHints: Boolean,
     colorBlindMarks: Boolean,
     textMeasurer: TextMeasurer,
+    hopAnim: LudoMoveAnimation?,
+    hopProgress: Float,
+    captureProgress: Float,
+    homeRingProgress: Float,
+    hopLiftMaxPx: Float,
 ) {
-    val cs = metrics.cellSize
+    val c = metrics.cellSize
     val ox = metrics.originX
     val oy = metrics.originY
-    val boardW = metrics.boardSize
     val rot = metrics.rotationStepsCW
 
-    val ivoryTile = Color(0xFFE6E2D8)
-    val tileDivider = Color(0xFFC5BFB2)
-    val recessedFrame = Color(0xFF1A242F)
+    // Pure white base for the entire 15x15 cross board
+    drawRect(color = Color.White, topLeft = Offset(ox, oy), size = Size(metrics.boardSize, metrics.boardSize))
 
-    // Subtle warm ivory track base inside dark beveled outer frame
-    drawRoundRect(
-        color = ivoryTile,
-        topLeft = Offset(ox, oy),
-        size = Size(boardW, boardW),
-        cornerRadius = CornerRadius(cs * 0.55f, cs * 0.55f),
-    )
+    // Draw the 4 classic 6x6 corner yards + white inner rounded box + 4 light-grey pedestals + integrated name label
+    val yardPositions = listOf(0 to 0, 0 to 9, 9 to 9, 9 to 0) // TL, TR, BR, BL
+    yardPositions.forEachIndexed { visualCorner, (r0, c0) ->
+        val yColor = ludoColorForVisualCorner(visualCorner)
+        val xLeft = ox + c0 * c
+        val yTop = oy + r0 * c
+        drawRect(color = yColor, topLeft = Offset(xLeft, yTop), size = Size(6 * c, 6 * c))
+        drawRect(color = LudoLineDark, topLeft = Offset(xLeft, yTop), size = Size(6 * c, 6 * c), style = Stroke(width = 1.6f))
 
-    // 4 Corner yards mapped by visual corner
-    val visualYardOrigins = listOf(
-        0 to (0 to 0),
-        1 to (0 to 9),
-        2 to (9 to 9),
-        3 to (9 to 0),
-    )
-    visualYardOrigins.forEach { (visualCorner, rc) ->
-        val logicalCorner = LudoState.logicalCornerForVisual(visualCorner, rot)
-        val seatIdx = state.seatCorners.indexOf(logicalCorner)
-        val isActiveYard = seatIdx >= 0
-        val yardBaseColor = if (isActiveYard) {
-            SeatColors[LudoState.paletteColorIndexForCorner(logicalCorner)]
-        } else {
-            recessedFrame
-        }
-        val (r0, c0) = rc
-        val x = ox + c0 * cs
-        val y = oy + r0 * cs
-        val yardSide = 6 * cs
-
+        // Crisp white inner square with soft rounded corners
+        val innerPad = c * 0.92f
+        val innerSize = 6 * c - innerPad * 2f
         drawRoundRect(
-            color = yardBaseColor,
-            topLeft = Offset(x, y),
-            size = Size(yardSide, yardSide),
-            cornerRadius = CornerRadius(cs * 0.45f, cs * 0.45f),
-        )
-        // Soft recessed inner shading border
-        drawRoundRect(
-            color = Color.Black.copy(alpha = if (isActiveYard) 0.16f else 0.35f),
-            topLeft = Offset(x, y),
-            size = Size(yardSide, yardSide),
-            cornerRadius = CornerRadius(cs * 0.45f, cs * 0.45f),
-            style = Stroke(width = 2f),
-        )
-
-        // Nested rounded ivory card inside the yard
-        val cardPad = cs * 0.78f
-        val cardSize = 6 * cs - cardPad * 2f
-        drawRoundRect(
-            color = if (isActiveYard) Color(0xFFECE8DF) else Color(0xFF131B24),
-            topLeft = Offset(x + cardPad, y + cardPad),
-            size = Size(cardSize, cardSize),
-            cornerRadius = CornerRadius(cs * 0.55f, cs * 0.55f),
+            color = Color.White,
+            topLeft = Offset(xLeft + innerPad, yTop + innerPad),
+            size = Size(innerSize, innerSize),
+            cornerRadius = CornerRadius(c * 0.36f, c * 0.36f),
         )
         drawRoundRect(
-            color = if (isActiveYard) yardBaseColor.copy(alpha = 0.25f) else BnBorder.copy(alpha = 0.5f),
-            topLeft = Offset(x + cardPad, y + cardPad),
-            size = Size(cardSize, cardSize),
-            cornerRadius = CornerRadius(cs * 0.55f, cs * 0.55f),
-            style = Stroke(width = 1.6f),
-        )
-
-        // 4 resting pedestals rotated to match token positions exactly
-        LudoState.YARD_SLOTS[logicalCorner]!!.forEach { (sr, sc) ->
-            val (rr, rcRot) = LudoState.rotateBoardPointCW(sr + 0.5f, sc + 0.5f, rot)
-            val center = Offset(ox + rcRot * cs, oy + rr * cs)
-            drawCircle(
-                color = if (isActiveYard) yardBaseColor.copy(alpha = 0.20f) else BnBorder.copy(alpha = 0.45f),
-                radius = cs * 0.48f,
-                center = center,
-            )
-            drawCircle(
-                color = if (isActiveYard) yardBaseColor.copy(alpha = 0.40f) else BnBorder.copy(alpha = 0.25f),
-                radius = cs * 0.48f,
-                center = center,
-                style = Stroke(width = 1.5f),
-            )
-        }
-    }
-
-    // Outer 52-square track tiles rotated cleanly
-    LudoState.OUTER_TRACK.forEachIndexed { idx, coord ->
-        val rCoord = LudoState.rotateGridCoordCW(coord, rot)
-        val x = ox + rCoord.col * cs
-        val y = oy + rCoord.row * cs
-        val startCorner = LudoState.START_INDICES.indexOf(idx)
-        val isActiveStart = startCorner >= 0 && state.seatCorners.contains(startCorner)
-        val cellBg = if (isActiveStart) {
-            SeatColors[LudoState.paletteColorIndexForCorner(startCorner)].copy(alpha = 0.34f)
-        } else {
-            ivoryTile
-        }
-        drawRect(color = cellBg, topLeft = Offset(x, y), size = Size(cs, cs))
-        drawRect(
-            color = tileDivider,
-            topLeft = Offset(x, y),
-            size = Size(cs, cs),
+            color = LudoLineDark.copy(alpha = 0.25f),
+            topLeft = Offset(xLeft + innerPad, yTop + innerPad),
+            size = Size(innerSize, innerSize),
+            cornerRadius = CornerRadius(c * 0.36f, c * 0.36f),
             style = Stroke(width = 1.2f),
         )
 
-        if (idx in LudoState.SAFE_STAR_INDICES) {
-            val starColor = if (isActiveStart) {
-                SeatColors[LudoState.paletteColorIndexForCorner(startCorner)]
-            } else {
-                Color(0xFF7B8894)
-            }
-            drawEightPointStar(
-                center = Offset(x + cs * 0.5f, y + cs * 0.5f),
-                outerRadius = cs * 0.34f,
-                color = starColor,
+        // 4 soft grey circular pedestals (#D2D5DA)
+        val pedestalOffsets = listOf(1.92f to 1.92f, 1.92f to 4.08f, 4.08f to 1.92f, 4.08f to 4.08f)
+        pedestalOffsets.forEach { (pr, pc) ->
+            val center = Offset(xLeft + pc * c, yTop + pr * c)
+            drawCircle(color = LudoPedestal, radius = c * 0.60f, center = center)
+            drawCircle(color = yColor.copy(alpha = 0.35f), radius = c * 0.44f, center = center, style = Stroke(width = c * 0.08f))
+        }
+
+        // Integrated seat name inside the colored border strip (top edge for top yards, bottom edge for bottom yards)
+        val seat = seatForVisualCorner(visualCorner)
+        if (seat != null) {
+            val isTopYard = visualCorner == 0 || visualCorner == 1
+            val labelY = if (isTopYard) yTop + c * 0.46f else yTop + c * 5.54f
+            val labelStyle = TextStyle(
+                color = Color.White,
+                fontSize = (c * 0.40f).toSp(),
+                fontWeight = FontWeight.Bold,
             )
-        }
-    }
-
-    // Home lanes rotated cleanly
-    LudoState.HOME_LANES.forEach { (logicalCorner, coords) ->
-        val active = state.seatCorners.contains(logicalCorner)
-        val laneColor = if (active) {
-            SeatColors[LudoState.paletteColorIndexForCorner(logicalCorner)].copy(alpha = 0.88f)
-        } else {
-            Color(0xFF202B36)
-        }
-        coords.forEach { coord ->
-            val rCoord = LudoState.rotateGridCoordCW(coord, rot)
-            val x = ox + rCoord.col * cs
-            val y = oy + rCoord.row * cs
-            drawRect(color = laneColor, topLeft = Offset(x, y), size = Size(cs, cs))
-            drawRect(
-                color = if (active) Color.Black.copy(alpha = 0.16f) else Color(0xFF2E3C4B),
-                topLeft = Offset(x, y),
-                size = Size(cs, cs),
-                style = Stroke(width = 1.2f),
+            val measured = textMeasurer.measure(
+                text = seat.name.take(12),
+                style = labelStyle,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
-        }
-    }
-
-    // Polished 4-triangle center finish crown
-    val cx = ox + 7.5f * cs
-    val cy = oy + 7.5f * cs
-    val left = ox + 6f * cs
-    val right = ox + 9f * cs
-    val top = oy + 6f * cs
-    val bottom = oy + 9f * cs
-    val visualTriangles = listOf(
-        0 to listOf(Offset(left, top), Offset(left, bottom), Offset(cx, cy)),
-        1 to listOf(Offset(left, top), Offset(right, top), Offset(cx, cy)),
-        2 to listOf(Offset(right, top), Offset(right, bottom), Offset(cx, cy)),
-        3 to listOf(Offset(left, bottom), Offset(right, bottom), Offset(cx, cy)),
-    )
-    visualTriangles.forEach { (visualCorner, pts) ->
-        val logicalCorner = LudoState.logicalCornerForVisual(visualCorner, rot)
-        val active = state.seatCorners.contains(logicalCorner)
-        val triColor = if (active) {
-            SeatColors[LudoState.paletteColorIndexForCorner(logicalCorner)]
-        } else {
-            recessedFrame
-        }
-        val path = Path().apply {
-            moveTo(pts[0].x, pts[0].y)
-            lineTo(pts[1].x, pts[1].y)
-            lineTo(pts[2].x, pts[2].y)
-            close()
-        }
-        drawPath(path, color = triColor)
-        drawPath(path, color = Color(0xFF151E28).copy(alpha = 0.45f), style = Stroke(1.8f))
-    }
-    // Crisp small center crown diamond
-    val capR = cs * 0.28f
-    val capPath = Path().apply {
-        moveTo(cx, cy - capR)
-        lineTo(cx + capR, cy)
-        lineTo(cx, cy + capR)
-        lineTo(cx - capR, cy)
-        close()
-    }
-    drawPath(capPath, color = Color(0xFFF4F1EA))
-    drawPath(capPath, color = Color(0xFF151E28).copy(alpha = 0.55f), style = Stroke(1.5f))
-
-    // Group tokens sharing an outer track square
-    val trackGroups = mutableMapOf<Pair<Int, Int>, MutableList<Int>>()
-    for (sIdx in state.seats.indices) {
-        for (tIdx in 0 until LudoState.TOKENS_PER_SEAT) {
-            val p = state.tokenProgress[sIdx][tIdx]
-            if (p in 0..50) {
-                val trackIdx = state.outerTrackIndex(sIdx, p)
-                trackGroups.getOrPut(sIdx to trackIdx) { mutableListOf() }.add(tIdx)
-            }
-        }
-    }
-
-    val roll = state.currentRoll
-    val currentSeatIdx = state.currentSeatIndex
-    val drawOrder = mutableListOf<Pair<Int, Int>>()
-    for (sIdx in state.seats.indices) {
-        for (tIdx in 0 until LudoState.TOKENS_PER_SEAT) {
-            drawOrder.add(sIdx to tIdx)
-        }
-    }
-    drawOrder.sortBy { (sIdx, tIdx) ->
-        if (sIdx == currentSeatIdx && roll != null && state.phase == TurnPhase.WAITING_FOR_MOVE && engine.canMoveToken(state, sIdx, tIdx, roll)) 1 else 0
-    }
-
-    val drawnStacks = HashSet<Pair<Int, Int>>()
-    drawOrder.forEach { (sIdx, tIdx) ->
-        val p = state.tokenProgress[sIdx][tIdx]
-        val seatColor = SeatColors[state.seats[sIdx].colorIndex.mod(SeatColors.size)]
-        val isMovable = sIdx == currentSeatIdx &&
-            state.phase == TurnPhase.WAITING_FOR_MOVE &&
-            roll != null &&
-            engine.canMoveToken(state, sIdx, tIdx, roll)
-        val isLastMoved = state.lastMovedSeat == sIdx && state.lastMovedToken == tIdx && p != LudoState.HOME_PROGRESS
-
-        var stackCount = 1
-        var isBlockade = false
-        if (p in 0..50) {
-            val trackIdx = state.outerTrackIndex(sIdx, p)
-            val key = sIdx to trackIdx
-            val group = trackGroups[key]
-            if (group != null && group.size > 1) {
-                if (key in drawnStacks) return@forEach
-                drawnStacks.add(key)
-                stackCount = group.size
-                isBlockade = engine.isBlockadeAt(state, sIdx, trackIdx)
-            }
-        }
-
-        val (tx, ty) = metrics.tokenVisualCenter(state, sIdx, tIdx)
-        val center = Offset(tx, ty)
-        val baseR = if (p == LudoState.HOME_PROGRESS) cs * 0.22f else cs * 0.34f
-        val isPreviewed = previewTokenIndex == tIdx && isMovable
-        val liftOffset = if (isPreviewed) -cs * 0.14f else if (moveHints && isMovable) -cs * 0.05f * (pulseScale - 0.90f) / 0.25f else 0f
-        val pawnCenter = Offset(center.x, center.y + liftOffset)
-
-        // Subtle halo for most recently moved token strictly in owner's seat color
-        if (isLastMoved) {
-            drawCircle(
-                color = seatColor.copy(alpha = 0.28f),
-                radius = baseR * 1.48f,
-                center = center,
-            )
-        }
-
-        if (moveHints && isMovable) {
-            drawCircle(
-                color = seatColor.copy(alpha = if (isPreviewed) 0.45f else 0.24f),
-                radius = baseR * (if (isPreviewed) 1.52f else 1.32f * pulseScale),
-                center = center,
-            )
-            drawCircle(
-                color = seatColor,
-                radius = baseR * 1.24f,
-                center = center,
-                style = Stroke(width = 2.6f),
-            )
-        }
-
-        if (isBlockade) {
-            // Metallic pair ring signifying blockade
-            drawCircle(
-                color = Color(0xFF141C24),
-                radius = baseR * 1.26f,
-                center = center,
-                style = Stroke(width = 4.2f),
-            )
-            drawCircle(
-                color = Color(0xFFD5DCE2),
-                radius = baseR * 1.26f,
-                center = center,
-                style = Stroke(width = 1.8f),
-            )
-        }
-
-        // Layered teardrop/pin pawn: contact shadow -> dark rim -> radial glossy body -> white inner dot
-        drawOval(
-            color = Color.Black.copy(alpha = if (isPreviewed) 0.30f else 0.42f),
-            topLeft = Offset(center.x - baseR * 0.85f, center.y + baseR * 0.12f),
-            size = Size(baseR * 1.7f, baseR * 0.9f),
-        )
-
-        val pinPath = Path().apply {
-            val headR = baseR * 0.92f
-            val tipY = pawnCenter.y + baseR * 0.62f
-            addOval(
-                androidx.compose.ui.geometry.Rect(
-                    left = pawnCenter.x - headR,
-                    top = pawnCenter.y - baseR * 0.98f,
-                    right = pawnCenter.x + headR,
-                    bottom = pawnCenter.y + baseR * 0.42f,
+            val labelLeft = (xLeft + 3f * c - measured.size.width / 2f).coerceIn(xLeft + 6f, xLeft + 6f * c - measured.size.width - 6f)
+            val labelTop = labelY - measured.size.height / 2f
+            // Subtle dark drop shadow for crisp readability on yellow/green
+            drawText(
+                textLayoutResult = textMeasurer.measure(
+                    text = seat.name.take(12),
+                    style = labelStyle.copy(color = Color.Black.copy(alpha = 0.42f)),
+                    maxLines = 1,
                 ),
-            )
-            moveTo(pawnCenter.x - headR * 0.72f, pawnCenter.y - baseR * 0.05f)
-            lineTo(pawnCenter.x, tipY)
-            lineTo(pawnCenter.x + headR * 0.72f, pawnCenter.y - baseR * 0.05f)
-            close()
-        }
-        drawPath(pinPath, color = Color(0xFF141C24), style = Stroke(width = 3.2f))
-        drawPath(
-            path = pinPath,
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    Color.White.copy(alpha = 0.25f).compositeOver(seatColor),
-                    seatColor,
-                    Color.Black.copy(alpha = 0.24f).compositeOver(seatColor),
-                ),
-                center = Offset(pawnCenter.x - baseR * 0.26f, pawnCenter.y - baseR * 0.48f),
-                radius = baseR * 1.6f,
-            ),
-        )
-
-        // Inner white ring dot on pawn crown
-        val crownCenter = Offset(pawnCenter.x, pawnCenter.y - baseR * 0.26f)
-        drawCircle(
-            color = Color.White.copy(alpha = 0.90f),
-            radius = baseR * 0.42f,
-            center = crownCenter,
-        )
-        drawCircle(
-            color = seatColor.copy(alpha = 0.85f),
-            radius = baseR * 0.28f,
-            center = crownCenter,
-        )
-
-        val label = when {
-            stackCount > 1 -> stackCount.toString()
-            colorBlindMarks && p != LudoState.HOME_PROGRESS -> SeatShapes[state.seats[sIdx].colorIndex.mod(SeatShapes.size)]
-            else -> null
-        }
-        if (label != null) {
-            val pillR = baseR * 0.48f
-            val pillCenter = if (stackCount > 1) {
-                Offset(pawnCenter.x + baseR * 0.65f, pawnCenter.y - baseR * 0.72f)
-            } else {
-                crownCenter
-            }
-            if (stackCount > 1) {
-                drawCircle(color = Color(0xFF141C24), radius = pillR + 1.5f, center = pillCenter)
-                drawCircle(color = Color(0xFFF4F1EA), radius = pillR, center = pillCenter)
-            }
-            val layout = textMeasurer.measure(
-                text = label,
-                style = TextStyle(
-                    color = Color(0xFF141C24),
-                    fontSize = (cs * if (stackCount > 1) 0.24f else 0.20f).sp,
-                    fontWeight = FontWeight.Bold,
-                ),
+                topLeft = Offset(labelLeft + 1.1f, labelTop + 1.3f),
             )
             drawText(
-                textLayoutResult = layout,
-                topLeft = Offset(pillCenter.x - layout.size.width / 2f, pillCenter.y - layout.size.height / 2f),
+                textLayoutResult = measured,
+                topLeft = Offset(labelLeft, labelTop),
             )
         }
     }
-}
 
-private fun Color.compositeOver(background: Color): Color {
-    val a = this.alpha
-    val inv = 1f - a
-    return Color(
-        red = this.red * a + background.red * inv,
-        green = this.green * a + background.green * inv,
-        blue = this.blue * a + background.blue * inv,
-        alpha = 1f,
+    // Draw outer track squares (white cells w/ #1F2730 hairline borders + colored start squares + safe stars)
+    LudoState.OUTER_TRACK.forEachIndexed { idx, coord ->
+        val visualCoord = LudoState.rotateGridCoordCW(coord, rot)
+        val startOwnerVisualCorner = LudoState.START_INDICES.indexOf(idx).takeIf { it >= 0 }?.let {
+            LudoState.visualCorner(it, rot)
+        }
+        val fillColor = if (startOwnerVisualCorner != null) {
+            ludoColorForVisualCorner(startOwnerVisualCorner)
+        } else {
+            Color.White
+        }
+        val cellLeft = ox + visualCoord.col * c
+        val cellTop = oy + visualCoord.row * c
+        drawRect(color = fillColor, topLeft = Offset(cellLeft, cellTop), size = Size(c, c))
+        drawRect(color = LudoLineDark, topLeft = Offset(cellLeft, cellTop), size = Size(c, c), style = Stroke(width = 1.0f))
+
+        if (idx in LudoState.SAFE_STAR_INDICES) {
+            val center = Offset(cellLeft + c * 0.5f, cellTop + c * 0.5f)
+            val starFill = if (startOwnerVisualCorner != null) Color.White else Color.Transparent
+            val starStroke = if (startOwnerVisualCorner != null) Color.White else Color(0xFF5A6572)
+            drawFivePointStar(center = center, outerR = c * 0.34f, innerR = c * 0.15f, fill = starFill, stroke = starStroke)
+        }
+    }
+
+    // Draw colored home lanes + subtle white borders
+    for (logicalCorner in 0..3) {
+        val visualCorner = LudoState.visualCorner(logicalCorner, rot)
+        val laneColor = ludoColorForVisualCorner(visualCorner)
+        LudoState.HOME_LANES[logicalCorner]?.forEach { coord ->
+            val vc = LudoState.rotateGridCoordCW(coord, rot)
+            val left = ox + vc.col * c
+            val top = oy + vc.row * c
+            drawRect(color = laneColor, topLeft = Offset(left, top), size = Size(c, c))
+            drawRect(color = LudoLineDark, topLeft = Offset(left, top), size = Size(c, c), style = Stroke(width = 1.0f))
+        }
+    }
+
+    // Colored entry chevrons pointing into each home lane: > left, v top, < right, ^ bottom
+    drawEntryChevron(Offset(ox + 0.5f * c, oy + 7.5f * c), c * 0.24f, ludoColorForVisualCorner(0), angleDeg = 0f)
+    drawEntryChevron(Offset(ox + 7.5f * c, oy + 0.5f * c), c * 0.24f, ludoColorForVisualCorner(1), angleDeg = 90f)
+    drawEntryChevron(Offset(ox + 14.5f * c, oy + 7.5f * c), c * 0.24f, ludoColorForVisualCorner(2), angleDeg = 180f)
+    drawEntryChevron(Offset(ox + 7.5f * c, oy + 14.5f * c), c * 0.24f, ludoColorForVisualCorner(3), angleDeg = 270f)
+
+    // 4-triangle center finish square with crisp dark seams
+    val cx = ox + 7.5f * c
+    val cy = oy + 7.5f * c
+    val tl = Offset(ox + 6f * c, oy + 6f * c)
+    val tr = Offset(ox + 9f * c, oy + 6f * c)
+    val br = Offset(ox + 9f * c, oy + 9f * c)
+    val bl = Offset(ox + 6f * c, oy + 9f * c)
+    val triangles = listOf(
+        Triple(tl, bl, Offset(cx, cy)) to ludoColorForVisualCorner(0),
+        Triple(tl, tr, Offset(cx, cy)) to ludoColorForVisualCorner(1),
+        Triple(tr, br, Offset(cx, cy)) to ludoColorForVisualCorner(2),
+        Triple(bl, br, Offset(cx, cy)) to ludoColorForVisualCorner(3),
     )
+    triangles.forEach { (pts, col) ->
+        val path = Path().apply {
+            moveTo(pts.first.x, pts.first.y)
+            lineTo(pts.second.x, pts.second.y)
+            lineTo(pts.third.x, pts.third.y)
+            close()
+        }
+        drawPath(path, color = col)
+        drawPath(path, color = LudoLineDark, style = Stroke(width = 1.4f, join = StrokeJoin.Round))
+    }
+
+    // Group stationary tokens by visual tile so stacks fan cleanly
+    val roll = state.currentRoll
+    val cellGroups = mutableMapOf<String, MutableList<Pair<Int, Int>>>()
+    state.seats.indices.forEach { sIdx ->
+        val corner = state.seatCorners[sIdx]
+        for (tIdx in 0 until LudoState.TOKENS_PER_SEAT) {
+            if (hopAnim != null && hopAnim.seatIndex == sIdx && hopAnim.tokenIndex == tIdx) continue
+            val p = state.tokenProgress[sIdx][tIdx]
+            val key = when {
+                p < 0 -> "Y_${sIdx}_$tIdx"
+                p == LudoState.HOME_PROGRESS -> "H_${sIdx}_$tIdx"
+                else -> {
+                    val coord = LudoState.coordinateForProgress(corner, tIdx, p)
+                    "T_${coord.row}_${coord.col}"
+                }
+            }
+            cellGroups.getOrPut(key) { mutableListOf() }.add(sIdx to tIdx)
+        }
+    }
+
+    // Draw stationary glossy teardrop pin tokens
+    cellGroups.forEach { (_, items) ->
+        val count = items.size
+        items.forEachIndexed { stackIdx, (sIdx, tIdx) ->
+            val visualCorner = LudoState.visualCorner(state.seatCorners[sIdx], rot)
+            val pinColor = ludoColorForVisualCorner(visualCorner)
+            val basePos = metrics.tokenVisualCenter(state, sIdx, tIdx)
+            val (dx, dy) = if (count <= 1) {
+                0f to 0f
+            } else {
+                val spread = c * 0.19f
+                val angle = (2.0 * PI * stackIdx / count) - PI / 2.0
+                (cos(angle) * spread).toFloat() to (sin(angle) * spread).toFloat()
+            }
+            val pos = Offset(basePos.first + dx, basePos.second + dy)
+            val isMovable = state.phase == TurnPhase.WAITING_FOR_MOVE &&
+                sIdx == state.currentSeatIndex &&
+                roll != null &&
+                hopAnim == null &&
+                engine.canMoveToken(state, sIdx, tIdx, roll)
+
+            val scale = if (count > 1) 0.78f else 1f
+            drawTeardropPin(
+                center = pos,
+                radius = c * 0.34f * scale,
+                color = pinColor,
+                highlightPulse = if (moveHints && isMovable) pulseScale else null,
+                isPreview = previewTokenIndex == tIdx && sIdx == state.currentSeatIndex,
+                liftPx = 0f,
+                shapeMark = if (colorBlindMarks) SeatShapes[visualCorner.mod(SeatShapes.size)] else null,
+                textMeasurer = textMeasurer,
+            )
+            if (count >= 3 && stackIdx == count - 1) {
+                val badge = textMeasurer.measure(
+                    text = "×$count",
+                    style = TextStyle(color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                )
+                drawCircle(color = LudoLineDark, radius = c * 0.20f, center = Offset(basePos.first + c * 0.26f, basePos.second - c * 0.26f))
+                drawText(badge, topLeft = Offset(basePos.first + c * 0.26f - badge.size.width / 2f, basePos.second - c * 0.26f - badge.size.height / 2f))
+            }
+        }
+    }
+
+    // Draw step-by-step hopping animated token (parabolic lift + shrinking shadow + pop)
+    if (hopAnim != null && hopAnim.path.isNotEmpty()) {
+        val total = hopAnim.path.size
+        val clamped = hopProgress.coerceIn(0f, total.toFloat())
+        val segIdx = clamped.toInt().coerceIn(0, total - 1)
+        val localT = (clamped - segIdx).coerceIn(0f, 1f)
+
+        val startPos = if (segIdx == 0) {
+            metrics.tokenVisualCenter(state, hopAnim.seatIndex, hopAnim.tokenIndex)
+        } else {
+            val prevCoord = hopAnim.path[segIdx - 1]
+            metrics.cellCenter(prevCoord.row.toFloat(), prevCoord.col.toFloat())
+        }
+        val endCoord = hopAnim.path[segIdx]
+        val endPos = if (hopAnim.toHome && segIdx == total - 1) {
+            val (r, cHome) = LudoState.HOME_CENTER_SLOTS[hopAnim.corner]!![hopAnim.tokenIndex]
+            val (rr, rc) = LudoState.rotateBoardPointCW(r, cHome, rot)
+            (ox + rc * c) to (oy + rr * c)
+        } else {
+            metrics.cellCenter(endCoord.row.toFloat(), endCoord.col.toFloat())
+        }
+
+        val movingVisualCorner = LudoState.visualCorner(hopAnim.corner, rot)
+        val pinColor = ludoColorForVisualCorner(movingVisualCorner)
+        val cxPin = startPos.first + (endPos.first - startPos.first) * localT
+        val cyPin = startPos.second + (endPos.second - startPos.second) * localT
+        val isHoppingNow = clamped < total.toFloat()
+        val arcSin = if (isHoppingNow) sin(PI * localT).toFloat() else 0f
+        val liftPx = arcSin * hopLiftMaxPx
+        val popScale = 1f + arcSin * 0.18f
+
+        // Golden shimmer ring on reaching Home
+        if (hopAnim.toHome && homeRingProgress > 0f) {
+            drawCircle(
+                color = BnGold.copy(alpha = (1f - homeRingProgress) * 0.85f),
+                radius = c * (0.4f + homeRingProgress * 1.1f),
+                center = Offset(endPos.first, endPos.second),
+                style = Stroke(width = 4.dp.toPx()),
+            )
+        }
+
+        // Capture impact flash & sliding victim returning to yard pedestal
+        if (hopAnim.capturedVictims.isNotEmpty() && captureProgress > 0f) {
+            val impactT = (captureProgress / 0.32f).coerceIn(0f, 1f)
+            if (impactT < 1f) {
+                drawCircle(
+                    color = Color.White.copy(alpha = (1f - impactT) * 0.88f),
+                    radius = c * (0.35f + impactT * 0.95f),
+                    center = Offset(endPos.first, endPos.second),
+                    style = Stroke(width = 4.dp.toPx()),
+                )
+            }
+            val slideT = ((captureProgress - 0.25f) / 0.75f).coerceIn(0f, 1f)
+            hopAnim.capturedVictims.forEach { victim ->
+                val vVisual = LudoState.visualCorner(victim.corner, rot)
+                val vColor = ludoColorForVisualCorner(vVisual)
+                val vStart = metrics.cellCenter(victim.fromCoord.row.toFloat(), victim.fromCoord.col.toFloat())
+                val (yr, yc) = LudoState.YARD_SLOTS[victim.corner]!![victim.tokenIndex]
+                val (rr, rc) = LudoState.rotateBoardPointCW(yr + 0.5f, yc + 0.5f, rot)
+                val vEnd = (ox + rc * c) to (oy + rr * c)
+                val vx = vStart.first + (vEnd.first - vStart.first) * slideT
+                val vy = vStart.second + (vEnd.second - vStart.second) * slideT
+                val vLift = sin(PI * slideT).toFloat() * hopLiftMaxPx * 1.15f
+                drawTeardropPin(
+                    center = Offset(vx, vy),
+                    radius = c * 0.32f,
+                    color = vColor,
+                    highlightPulse = null,
+                    isPreview = false,
+                    liftPx = vLift,
+                    shapeMark = null,
+                    textMeasurer = textMeasurer,
+                )
+            }
+        }
+
+        drawTeardropPin(
+            center = Offset(cxPin, cyPin),
+            radius = c * 0.34f * popScale,
+            color = pinColor,
+            highlightPulse = null,
+            isPreview = false,
+            liftPx = liftPx,
+            shapeMark = if (colorBlindMarks) SeatShapes[movingVisualCorner.mod(SeatShapes.size)] else null,
+            textMeasurer = textMeasurer,
+        )
+    }
 }
 
-private fun DrawScope.drawEightPointStar(center: Offset, outerRadius: Float, color: Color) {
-    val innerRadius = outerRadius * 0.48f
+private fun DrawScope.drawFivePointStar(
+    center: Offset,
+    outerR: Float,
+    innerR: Float,
+    fill: Color,
+    stroke: Color,
+) {
     val path = Path()
-    for (i in 0 until 16) {
-        val angle = (-90.0 + i * 22.5) * PI / 180.0
-        val r = if (i % 2 == 0) outerRadius else innerRadius
+    for (i in 0 until 10) {
+        val angle = -PI / 2.0 + i * PI / 5.0
+        val r = if (i % 2 == 0) outerR else innerR
         val x = center.x + (cos(angle) * r).toFloat()
         val y = center.y + (sin(angle) * r).toFloat()
         if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
     }
     path.close()
-    drawPath(path, color = color.copy(alpha = 0.20f))
-    drawPath(path, color = color, style = Stroke(width = 1.8f))
+    if (fill != Color.Transparent) drawPath(path, color = fill)
+    drawPath(path, color = stroke, style = Stroke(width = 1.6f, join = StrokeJoin.Round))
 }
+
+private fun DrawScope.drawEntryChevron(
+    center: Offset,
+    size: Float,
+    color: Color,
+    angleDeg: Float,
+) {
+    val rad = angleDeg * (PI / 180.0)
+    val cosA = cos(rad).toFloat()
+    val sinA = sin(rad).toFloat()
+    fun rotPt(x: Float, y: Float) = Offset(
+        center.x + x * cosA - y * sinA,
+        center.y + x * sinA + y * cosA,
+    )
+    val path = Path().apply {
+        val p1 = rotPt(-size * 0.55f, -size * 0.65f)
+        val p2 = rotPt(size * 0.45f, 0f)
+        val p3 = rotPt(-size * 0.55f, size * 0.65f)
+        moveTo(p1.x, p1.y)
+        lineTo(p2.x, p2.y)
+        lineTo(p3.x, p3.y)
+    }
+    drawPath(path, color = color, style = Stroke(width = 3.2f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+}
+
+private fun DrawScope.drawTeardropPin(
+    center: Offset,
+    radius: Float,
+    color: Color,
+    highlightPulse: Float?,
+    isPreview: Boolean,
+    liftPx: Float,
+    shapeMark: String?,
+    textMeasurer: TextMeasurer,
+) {
+    // Contact shadow on board surface shrinks subtly as pin lifts
+    val shadowScale = (1f - (liftPx / 48f)).coerceIn(0.55f, 1f)
+    drawOval(
+        color = Color.Black.copy(alpha = 0.30f * shadowScale),
+        topLeft = Offset(center.x - radius * 0.78f * shadowScale, center.y + radius * 0.14f),
+        size = Size(radius * 1.56f * shadowScale, radius * 0.70f * shadowScale),
+    )
+
+    if (highlightPulse != null) {
+        drawCircle(
+            color = color.copy(alpha = 0.36f),
+            radius = radius * 1.55f * highlightPulse,
+            center = center,
+        )
+        drawCircle(
+            color = color,
+            radius = radius * 1.32f,
+            center = center,
+            style = Stroke(width = 2.6f),
+        )
+    }
+    if (isPreview) {
+        drawCircle(
+            color = Color.White,
+            radius = radius * 1.48f,
+            center = center,
+            style = Stroke(width = 3.0f),
+        )
+    }
+
+    // Elevated glossy 3D teardrop pin
+    val headCenter = Offset(center.x, center.y - radius * 0.38f - liftPx)
+    val tip = Offset(center.x, center.y + radius * 0.42f - liftPx)
+
+    val pinPath = Path().apply {
+        moveTo(tip.x, tip.y)
+        quadraticTo(
+            headCenter.x - radius * 0.96f,
+            headCenter.y + radius * 0.36f,
+            headCenter.x - radius * 0.74f,
+            headCenter.y - radius * 0.22f,
+        )
+        cubicTo(
+            headCenter.x - radius * 0.50f,
+            headCenter.y - radius * 1.12f,
+            headCenter.x + radius * 0.50f,
+            headCenter.y - radius * 1.12f,
+            headCenter.x + radius * 0.74f,
+            headCenter.y - radius * 0.22f,
+        )
+        quadraticTo(
+            headCenter.x + radius * 0.96f,
+            headCenter.y + radius * 0.36f,
+            tip.x,
+            tip.y,
+        )
+        close()
+    }
+
+    drawPath(
+        path = pinPath,
+        brush = Brush.radialGradient(
+            colors = listOf(Color.White.copy(alpha = 0.55f), color, darkenPin(color, 0.72f)),
+            center = Offset(headCenter.x - radius * 0.24f, headCenter.y - radius * 0.30f),
+            radius = radius * 1.65f,
+        ),
+    )
+    drawPath(path = pinPath, color = LudoLineDark, style = Stroke(width = 1.6f, join = StrokeJoin.Round))
+
+    // White inner pearl ring + specular highlight
+    drawCircle(color = Color.White.copy(alpha = 0.88f), radius = radius * 0.34f, center = headCenter)
+    drawCircle(color = color, radius = radius * 0.18f, center = headCenter)
+    drawCircle(
+        color = Color.White.copy(alpha = 0.65f),
+        radius = radius * 0.16f,
+        center = Offset(headCenter.x - radius * 0.28f, headCenter.y - radius * 0.28f),
+    )
+
+    if (shapeMark != null) {
+        val layout = textMeasurer.measure(
+            text = shapeMark,
+            style = TextStyle(color = Color.White, fontSize = 8.sp, fontWeight = FontWeight.Bold),
+        )
+        drawText(layout, topLeft = Offset(headCenter.x - layout.size.width / 2f, headCenter.y - layout.size.height / 2f))
+    }
+}
+
+private fun darkenPin(c: Color, factor: Float): Color =
+    Color(red = c.red * factor, green = c.green * factor, blue = c.blue * factor, alpha = 1f)

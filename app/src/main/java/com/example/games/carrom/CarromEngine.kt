@@ -148,6 +148,51 @@ class CarromEngine : GameEngine<CarromState, CarromMove> {
             pocketed = sim.pocketedEvents,
             touchedAnyCoin = sim.touchedAnyCoin,
             frames = sim.frames,
+            playbackEvents = sim.playbackEvents,
+            durationSec = sim.elapsedSeconds,
+        )
+    }
+
+    /**
+     * Simulates a legal shot and returns full 60 Hz playback data with an immutable
+     * [CarromShotPlayback.shooterSeatIndex] locked to the shooter for the entire replay.
+     * Returns null if placement overlaps or shot is illegal.
+     */
+    fun simulateShot(state: CarromState, seatIndex: Int, shot: CarromMove.Shoot): CarromShotPlayback? {
+        if (state.phase == TurnPhase.FINISHED || seatIndex != state.currentSeatIndex) return null
+        val side = state.baselineSideForSeat(seatIndex)
+        val (sx, sy) = CarromGeometry.baselinePoint(side, shot.baselinePos)
+        if (CarromPhysics.isStrikerOverlapping(state.pieces, sx, sy)) return null
+
+        val sim = CarromPhysics.simulateShot(
+            initialPieces = state.pieces,
+            strikerX = sx,
+            strikerY = sy,
+            dirX = shot.dirX,
+            dirY = shot.dirY,
+            power = shot.power,
+            recordFrames = true,
+        )
+        val result = resolveShotOutcome(
+            state = state,
+            seatIndex = seatIndex,
+            baselinePos = shot.baselinePos,
+            dirX = shot.dirX,
+            dirY = shot.dirY,
+            power = shot.power,
+            finalPieces = sim.finalPieces,
+            pocketed = sim.pocketedEvents,
+            touchedAnyCoin = sim.touchedAnyCoin,
+            frames = sim.frames,
+            playbackEvents = sim.playbackEvents,
+            durationSec = sim.elapsedSeconds,
+        )
+        return CarromShotPlayback(
+            frames = sim.frames,
+            finalState = result.newState,
+            events = sim.playbackEvents,
+            shooterSeatIndex = seatIndex,
+            durationSec = sim.elapsedSeconds,
         )
     }
 
@@ -166,6 +211,8 @@ class CarromEngine : GameEngine<CarromState, CarromMove> {
         pocketed: List<CarromPocketEvent>,
         touchedAnyCoin: Boolean,
         frames: List<CarromShotFrame> = emptyList(),
+        playbackEvents: List<CarromPlaybackEvent> = emptyList(),
+        durationSec: Double = 0.0,
     ): MoveResult<CarromState> {
         val pieces = finalPieces.toMutableList()
         val preset = state.rules.preset
@@ -202,6 +249,8 @@ class CarromEngine : GameEngine<CarromState, CarromMove> {
             pocketed = pocketed,
             touchedAnyCoin = touchedAnyCoin,
             frames = frames,
+            playbackEvents = playbackEvents,
+            durationSec = durationSec,
         )
 
         if (preset == CarromPreset.FREESTYLE) {

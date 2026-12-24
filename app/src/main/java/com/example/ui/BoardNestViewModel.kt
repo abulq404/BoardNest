@@ -437,6 +437,10 @@ class BoardNestViewModel(application: Application) : AndroidViewModel(applicatio
         sessionController.onHumanLudoTokenTap(tokenIndex)
     }
 
+    fun onLudoDieSettled() {
+        sessionController.onLudoDieSettled()
+    }
+
     fun onSholoNodeTap(nodeId: Int): Boolean = sessionController.onHumanSholoNodeTap(nodeId)
 
     fun onSholoEndChain() {
@@ -445,6 +449,10 @@ class BoardNestViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun onCarromShoot(baselinePos: Double, dirX: Double, dirY: Double, power: Double): Boolean =
         sessionController.onHumanCarromShoot(baselinePos, dirX, dirY, power)
+
+    fun onCarromPlaybackFinished() = sessionController.onCarromPlaybackFinished()
+    fun playCarromClink(intensity: Float) = sessionController.playCarromClink(intensity)
+    fun playCarromPocket() = sessionController.playCarromPocket()
 
     fun onChessSquareTap(square: Int?): Boolean = sessionController.onHumanChessSquareTap(square)
     fun onChessDragMove(from: Int, to: Int): Boolean = sessionController.onHumanChessDragMove(from, to)

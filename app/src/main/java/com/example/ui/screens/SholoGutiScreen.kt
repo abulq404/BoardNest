@@ -4,6 +4,8 @@ import android.app.Activity
 import android.graphics.Bitmap
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -17,6 +19,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,6 +40,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -49,7 +54,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -74,6 +81,7 @@ import com.example.core.engine.PlayerSeat
 import com.example.core.engine.SeatKind
 import com.example.data.AppSettings
 import com.example.data.PlayerProfile
+import com.example.games.shologuti.CaptureTrail
 import com.example.games.shologuti.SholoBoardMetrics
 import com.example.games.shologuti.SholoGutiEngine
 import com.example.games.shologuti.SholoGutiHitTester
@@ -87,12 +95,31 @@ import com.example.ui.components.SettingsGearButton
 import com.example.ui.components.TurnToastPill
 import com.example.ui.theme.BnBackground
 import com.example.ui.theme.BnBorder
+import com.example.ui.theme.BnGold
 import com.example.ui.theme.BnSurface
 import com.example.ui.theme.BnSurfaceElevated
 import com.example.ui.theme.BnTextPrimary
 import com.example.ui.theme.BnTextSecondary
-import com.example.ui.theme.SeatColors
-import com.example.ui.theme.SeatShapes
+import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
+
+// Warm oak/teak Sholo Guti board palette
+private val WoodLight = Color(0xFFCE9E68)
+private val WoodMid = Color(0xFFC5935B)
+private val WoodDark = Color(0xFFBF8B54)
+private val WoodRim = Color(0xFF3E2B19)
+private val LineCream = Color(0xFFF6F3EC)
+private val IvoryLight = Color(0xFFFAF7F0)
+private val IvoryMid = Color(0xFFE6DFD0)
+private val IvoryDark = Color(0xFFC2B7A3)
+private val ObsidianLight = Color(0xFF424A54)
+private val ObsidianMid = Color(0xFF20252C)
+private val ObsidianDark = Color(0xFF0D1014)
+private val TrailLuminous = Color(0xFF1F9E68)
+private val TrailCaptureCross = Color(0xFFD63E34)
+private val CenterIndicatorEmerald = Color(0xFF2AB87A)
 
 @Composable
 fun SholoGutiScreen(
@@ -112,7 +139,7 @@ fun SholoGutiScreen(
 ) {
     val state = session.state
     if (state == null) {
-        androidx.compose.runtime.LaunchedEffect(Unit) { onExitZeroMove() }
+        LaunchedEffect(Unit) { onExitZeroMove() }
         return
     }
     val context = LocalContext.current
@@ -135,15 +162,15 @@ fun SholoGutiScreen(
     val isLocalTurn = !isMultiplayer || state.currentSeatIndex == localSeatIndex
     val bottomSeat = state.seats[bottomSeatIdx]
     val topSeat = state.seats[topSeatIdx]
-    val activeColor = SeatColors[state.seats[state.currentSeatIndex].colorIndex.mod(SeatColors.size)]
+    val activeColor = if (state.currentSeatIndex == bottomSeatIdx) BnGold else IvoryMid
     val minHitRadiusPx = with(density) { 24.dp.toPx() }
-    val padHPx = with(density) { 18.dp.toPx() }
-    val padVPx = with(density) { 14.dp.toPx() }
+    val maxBeadRadiusPx = with(density) { 28.dp.toPx() }
+    val jumpLiftMaxPx = with(density) { 10.dp.toPx() }
 
     val pulseTransition = rememberInfiniteTransition(label = "sholo_pulse")
     val pulse by pulseTransition.animateFloat(
         initialValue = 0.88f,
-        targetValue = 1.15f,
+        targetValue = 1.14f,
         animationSpec = infiniteRepeatable(tween(720), RepeatMode.Reverse),
         label = "sholo_pulse_scale",
     )
@@ -153,8 +180,22 @@ fun SholoGutiScreen(
     var canvasHeight by remember { mutableIntStateOf(0) }
     var previewNodeId by remember { mutableStateOf<Int?>(null) }
 
+    // Animate latest capture segment hop (parabolic lift + progressive luminous trail)
+    val trail = state.lastCaptureTrail
+    val trailKey = "${trail?.originNode}_${trail?.segments?.size}_${trail?.moverSeatIndex}"
+    val jumpAnim = remember(trailKey) { Animatable(1f) }
+    LaunchedEffect(trailKey) {
+        if (trail != null && trail.segments.isNotEmpty()) {
+            jumpAnim.snapTo(0f)
+            jumpAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+            )
+        }
+    }
+
     val latestOnNodeTap by rememberUpdatedState(onNodeTap)
-    val latestIsAi by rememberUpdatedState(session.isAiThinking)
+    val latestIsAi by rememberUpdatedState(session.isAiThinking || session.isAnimatingJump)
     val latestIsLocalTurn by rememberUpdatedState(isLocalTurn)
     val latestRotate180 by rememberUpdatedState(rotate180)
 
@@ -167,7 +208,7 @@ fun SholoGutiScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(BnBackground)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         if (multiplayerOverlayTop != null) {
@@ -175,7 +216,8 @@ fun SholoGutiScreen(
                 multiplayerOverlayTop()
             }
         }
-        // Top row: compact opponent corner chip + center toast/hint + floating Pause button
+
+        // Dark navy header with opponent pod + status + Settings gear + Pause
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -186,6 +228,7 @@ fun SholoGutiScreen(
             SholoCornerChip(
                 seat = topSeat,
                 beadsLeft = state.beadsRemaining(topSeatIdx),
+                isBottomBead = false,
                 isActive = state.currentSeatIndex == topSeatIdx,
                 remainingSec = if (state.currentSeatIndex == topSeatIdx) session.turnTimeRemainingSec else 0,
                 totalSec = if (state.currentSeatIndex == topSeatIdx) session.turnTimeTotalSec else 0,
@@ -255,87 +298,107 @@ fun SholoGutiScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
-        // Spacious elevated matte dark bezel wrapping the 37-node Sholo Guti board
-        Surface(
-            shape = RoundedCornerShape(22.dp),
-            color = Color(0xFF151E28),
-            border = BorderStroke(1.5.dp, Color(0xFF2E3E4E)),
-            shadowElevation = 10.dp,
+        // Tightly fitted warm oak/teak wood-grain board card framed cleanly inside dark navy screen margins
+        BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
                 .widthIn(max = 520.dp),
+            contentAlignment = Alignment.Center,
         ) {
-            Canvas(
+            val fitMetrics = SholoBoardMetrics.fromCanvas(
+                width = constraints.maxWidth.toFloat(),
+                height = constraints.maxHeight.toFloat(),
+                minHitRadiusPx = minHitRadiusPx,
+                rotate180 = rotate180,
+                maxBeadRadiusPx = maxBeadRadiusPx,
+            )
+            val boardWidthDp = with(density) { fitMetrics.boardVisualWidth.toDp() }
+            val boardHeightDp = with(density) { fitMetrics.boardVisualHeight.toDp() }
+
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = WoodMid,
+                border = BorderStroke(1.5.dp, WoodRim),
+                shadowElevation = 10.dp,
                 modifier = Modifier
-                    .fillMaxSize()
-                    .onSizeChanged {
-                        canvasWidth = it.width
-                        canvasHeight = it.height
-                    }
-                    .pointerInput(minHitRadiusPx) {
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            if (latestIsAi || !latestIsLocalTurn) return@awaitEachGesture
-                            val metrics = SholoBoardMetrics.fromCanvas(
-                                width = canvasWidth.toFloat(),
-                                height = canvasHeight.toFloat(),
-                                minHitRadiusPx = minHitRadiusPx,
-                                horizontalPaddingDpPx = padHPx,
-                                verticalPaddingDpPx = padVPx,
-                                rotate180 = latestRotate180,
-                            )
-                            val primaryId = down.id
-                            val hit = SholoGutiHitTester.hitTestNode(down.position.x, down.position.y, metrics)
-                            if (hit is SholoHitResult.Node) {
-                                previewNodeId = hit.nodeId
-                                down.consume()
-                                var candidate: Int? = hit.nodeId
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    val change = event.changes.firstOrNull { it.id == primaryId } ?: break
-                                    if (!change.pressed) {
-                                        if (candidate != null) {
-                                            latestOnNodeTap(candidate)
+                    .size(width = boardWidthDp, height = boardHeightDp)
+                    .testTag("sholo_board_card"),
+            ) {
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("sholo_board_canvas")
+                        .onSizeChanged {
+                            canvasWidth = it.width
+                            canvasHeight = it.height
+                        }
+                        .pointerInput(minHitRadiusPx, maxBeadRadiusPx) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                if (latestIsAi || !latestIsLocalTurn) return@awaitEachGesture
+                                val metrics = SholoBoardMetrics.fromCanvas(
+                                    width = canvasWidth.toFloat(),
+                                    height = canvasHeight.toFloat(),
+                                    minHitRadiusPx = minHitRadiusPx,
+                                    rotate180 = latestRotate180,
+                                    maxBeadRadiusPx = maxBeadRadiusPx,
+                                )
+                                val primaryId = down.id
+                                val hit = SholoGutiHitTester.hitTestNode(down.position.x, down.position.y, metrics)
+                                if (hit is SholoHitResult.Node) {
+                                    previewNodeId = hit.nodeId
+                                    down.consume()
+                                    var candidate: Int? = hit.nodeId
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val change = event.changes.firstOrNull { it.id == primaryId } ?: break
+                                        if (!change.pressed) {
+                                            if (candidate != null) {
+                                                latestOnNodeTap(candidate)
+                                            }
+                                            previewNodeId = null
+                                            break
                                         }
-                                        previewNodeId = null
-                                        break
+                                        val reHit = SholoGutiHitTester.hitTestNode(change.position.x, change.position.y, metrics)
+                                        candidate = if (reHit is SholoHitResult.Node && reHit.nodeId == hit.nodeId) hit.nodeId else null
+                                        previewNodeId = candidate
                                     }
-                                    val reHit = SholoGutiHitTester.hitTestNode(change.position.x, change.position.y, metrics)
-                                    candidate = if (reHit is SholoHitResult.Node && reHit.nodeId == hit.nodeId) hit.nodeId else null
-                                    previewNodeId = candidate
                                 }
                             }
-                        }
-                    },
-            ) {
-                val metrics = SholoBoardMetrics.fromCanvas(
-                    width = size.width,
-                    height = size.height,
-                    minHitRadiusPx = minHitRadiusPx,
-                    horizontalPaddingDpPx = padHPx,
-                    verticalPaddingDpPx = padVPx,
-                    rotate180 = rotate180,
-                )
-                drawSholoBoard(
-                    metrics = metrics,
-                    state = state,
-                    selectedNodeId = session.selectedNodeId,
-                    selectedMoves = selectedMoves,
-                    previewNodeId = previewNodeId,
-                    pulseScale = pulse,
-                    moveHints = settings.moveHintsEnabled,
-                    colorBlindMarks = settings.colorBlindMarksEnabled,
-                    textMeasurer = textMeasurer,
-                )
+                        },
+                ) {
+                    val metrics = SholoBoardMetrics.fromCanvas(
+                        width = size.width,
+                        height = size.height,
+                        minHitRadiusPx = minHitRadiusPx,
+                        rotate180 = rotate180,
+                        maxBeadRadiusPx = maxBeadRadiusPx,
+                    )
+                    drawLightWoodSholoBoard(
+                        metrics = metrics,
+                        state = state,
+                        bottomSeatIdx = bottomSeatIdx,
+                        selectedNodeId = session.selectedNodeId,
+                        selectedMoves = selectedMoves,
+                        previewNodeId = previewNodeId,
+                        pulseScale = pulse,
+                        moveHints = settings.moveHintsEnabled,
+                        colorBlindMarks = settings.colorBlindMarksEnabled,
+                        textMeasurer = textMeasurer,
+                        captureTrail = trail,
+                        latestJumpProgress = jumpAnim.value,
+                        jumpLiftMaxPx = jumpLiftMaxPx,
+                    )
+                }
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
-        // Bottom row: compact user corner chip + End chain action (only when mid optional chain)
+        // Bottom row: local user chip + End chain button (when mid optional capture chain)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -346,6 +409,7 @@ fun SholoGutiScreen(
             SholoCornerChip(
                 seat = bottomSeat,
                 beadsLeft = state.beadsRemaining(bottomSeatIdx),
+                isBottomBead = true,
                 isActive = state.currentSeatIndex == bottomSeatIdx,
                 remainingSec = if (state.currentSeatIndex == bottomSeatIdx) session.turnTimeRemainingSec else 0,
                 totalSec = if (state.currentSeatIndex == bottomSeatIdx) session.turnTimeTotalSec else 0,
@@ -373,6 +437,7 @@ fun SholoGutiScreen(
 private fun SholoCornerChip(
     seat: PlayerSeat,
     beadsLeft: Int,
+    isBottomBead: Boolean,
     isActive: Boolean,
     remainingSec: Int,
     totalSec: Int,
@@ -381,7 +446,7 @@ private fun SholoCornerChip(
     avatarBitmap: Bitmap?,
     profileStyleIndex: Int,
 ) {
-    val seatColor = SeatColors[seat.colorIndex.mod(SeatColors.size)]
+    val accent = if (isBottomBead) BnGold else IvoryMid
     Column(
         modifier = Modifier
             .graphicsLayer { rotationZ = if (rotated) 180f else 0f }
@@ -394,38 +459,47 @@ private fun SholoCornerChip(
         ) {
             CountdownAvatarRing(
                 displayName = seat.name,
-                seatColor = seatColor,
+                seatColor = accent,
                 isActive = isActive,
                 remainingSec = remainingSec,
                 totalSec = totalSec,
                 avatarBitmap = avatarBitmap,
                 styleIndex = profileStyleIndex,
-                avatarSize = 28.dp,
+                avatarSize = 26.dp,
             )
             Surface(
                 shape = RoundedCornerShape(10.dp),
                 color = if (isActive) BnSurfaceElevated else BnSurface,
-                border = BorderStroke(1.dp, if (isActive) seatColor.copy(alpha = 0.7f) else BnBorder),
+                border = BorderStroke(1.dp, if (isActive) accent.copy(alpha = 0.72f) else BnBorder),
             ) {
-                Text(
-                    text = stringResource(R.string.sholo_beads_left, beadsLeft),
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontFeatureSettings = "tnum",
-                    ),
-                    color = seatColor,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    // Tiny bead swatch dot matching board obsidian vs pearl ivory
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(if (isBottomBead) ObsidianMid else IvoryLight)
+                            .border(1.dp, if (isBottomBead) Color(0xFF8C97A4) else Color(0xFF5D5346), CircleShape)
+                            .padding(5.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.sholo_beads_left, beadsLeft),
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = accent,
+                    )
+                }
             }
         }
         Spacer(modifier = Modifier.height(2.dp))
-        val nameText = if (showColorBlindMark) {
-            "${SeatShapes[seat.colorIndex.mod(SeatShapes.size)]} ${seat.name}"
-        } else {
-            seat.name
-        }
+        val mark = if (showColorBlindMark) (if (isBottomBead) "● " else "◆ ") else ""
         Text(
-            text = nameText,
+            text = "$mark${seat.name}",
             style = MaterialTheme.typography.labelSmall.copy(
                 fontSize = 11.sp,
                 fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
@@ -433,14 +507,15 @@ private fun SholoCornerChip(
             color = if (isActive) BnTextPrimary else BnTextSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.widthIn(max = 88.dp),
+            modifier = Modifier.widthIn(max = 104.dp),
         )
     }
 }
 
-private fun DrawScope.drawSholoBoard(
+private fun DrawScope.drawLightWoodSholoBoard(
     metrics: SholoBoardMetrics,
     state: SholoGutiState,
+    bottomSeatIdx: Int,
     selectedNodeId: Int?,
     selectedMoves: List<SholoGutiMove>,
     previewNodeId: Int?,
@@ -448,61 +523,138 @@ private fun DrawScope.drawSholoBoard(
     moveHints: Boolean,
     colorBlindMarks: Boolean,
     textMeasurer: TextMeasurer,
+    captureTrail: CaptureTrail?,
+    latestJumpProgress: Float,
+    jumpLiftMaxPx: Float,
 ) {
-    val lineColor = Color(0xFF4D6073)
-    val lineHighlight = Color(0xFF6B8096).copy(alpha = 0.25f)
-    val nodeDotColor = Color(0xFF334455)
-    val activeColor = SeatColors[state.seats[state.currentSeatIndex].colorIndex.mod(SeatColors.size)]
+    // 1. Warm oak/teak gradient + subtle low-alpha procedural Bezier wood-grain lines
+    drawRect(
+        brush = Brush.verticalGradient(
+            colors = listOf(WoodLight, WoodMid, WoodDark),
+        ),
+        size = size,
+    )
+    val grainColor = Color(0xFF6B421E).copy(alpha = 0.085f)
+    val grainHighlight = Color(0xFFFFE6C2).copy(alpha = 0.06f)
+    val waveCount = 18
+    for (i in 0 until waveCount) {
+        val xBase = (size.width / waveCount) * i + (i % 3) * 4f
+        val p = Path().apply {
+            moveTo(xBase, 0f)
+            val sway1 = sin(i * 1.3f) * 14f
+            val sway2 = cos(i * 0.9f) * 16f
+            cubicTo(
+                xBase + sway1,
+                size.height * 0.33f,
+                xBase - sway2,
+                size.height * 0.66f,
+                xBase + sway1 * 0.6f,
+                size.height,
+            )
+        }
+        drawPath(
+            path = p,
+            color = if (i % 2 == 0) grainColor else grainHighlight,
+            style = Stroke(width = 1.6.dp.toPx()),
+        )
+    }
 
-    // Engraved board graph edges
+    // Subtle inner wood bezel line
+    val inset = 5.dp.toPx()
+    drawRect(
+        color = Color(0xFF5F3A19).copy(alpha = 0.24f),
+        topLeft = Offset(inset, inset),
+        size = Size(size.width - inset * 2f, size.height - inset * 2f),
+        style = Stroke(width = 1.2.dp.toPx()),
+    )
+
+    // 2. Razor-sharp cream-white topology lines (#F6F3EC, 3.dp) w/ subtle drop shadow
+    val lineStroke = 3.dp.toPx()
+    val shadowOffset = 1.3.dp.toPx()
     SholoTopology.edges.forEach { (a, b) ->
         val (ax, ay) = metrics.nodeCenter(a)
         val (bx, by) = metrics.nodeCenter(b)
         drawLine(
-            color = lineHighlight,
-            start = Offset(ax, ay + 1.2f),
-            end = Offset(bx, by + 1.2f),
-            strokeWidth = 3.2f,
+            color = Color.Black.copy(alpha = 0.22f),
+            start = Offset(ax, ay + shadowOffset),
+            end = Offset(bx, by + shadowOffset),
+            strokeWidth = lineStroke,
             cap = StrokeCap.Round,
         )
         drawLine(
-            color = lineColor,
+            color = LineCream,
             start = Offset(ax, ay),
             end = Offset(bx, by),
-            strokeWidth = 3.0f,
+            strokeWidth = lineStroke,
             cap = StrokeCap.Round,
         )
     }
 
-    // Subtle last-move trail strictly in the seat color that just moved
-    if (state.lastFrom != null && state.lastTo != null) {
-        val lastOwner = state.board.getOrNull(state.lastTo)?.takeIf { it >= 0 }
-        val trailColor = lastOwner?.let { SeatColors[state.seats[it].colorIndex.mod(SeatColors.size)] } ?: activeColor
-        val (fx, fy) = metrics.nodeCenter(state.lastFrom)
-        val (tx, ty) = metrics.nodeCenter(state.lastTo)
-        drawLine(
-            color = trailColor.copy(alpha = 0.38f),
-            start = Offset(fx, fy),
-            end = Offset(tx, ty),
-            strokeWidth = 8f,
-            cap = StrokeCap.Round,
+    // 3. Match-start subtle emerald/white empty-node ring indicator at center (4,2)
+    val centerId = SholoTopology.nodeIdAt(4, 2)
+    if (centerId != null && state.board[centerId] == -1) {
+        val (cx, cy) = metrics.nodeCenter(centerId)
+        val isEarly = state.history.isEmpty()
+        drawCircle(
+            color = if (isEarly) CenterIndicatorEmerald.copy(alpha = 0.28f * pulseScale) else Color.White.copy(alpha = 0.14f),
+            radius = metrics.beadRadius * (if (isEarly) 1.02f else 0.56f),
+            center = Offset(cx, cy),
         )
         drawCircle(
-            color = trailColor.copy(alpha = 0.25f),
-            radius = metrics.beadRadius * 1.38f,
-            center = Offset(tx, ty),
+            color = if (isEarly) CenterIndicatorEmerald else LineCream.copy(alpha = 0.85f),
+            radius = metrics.beadRadius * (if (isEarly) 0.72f else 0.36f),
+            center = Offset(cx, cy),
+            style = Stroke(width = if (isEarly) 2.6.dp.toPx() else 2.dp.toPx()),
         )
     }
 
-    // Empty intersection dimples
+    // Subtle node anchor dots for other empty points
     SholoTopology.nodes.forEach { node ->
-        if (state.board[node.id] == -1) {
+        if (node.id != centerId && state.board[node.id] == -1) {
             val (nx, ny) = metrics.nodeCenter(node.id)
-            drawCircle(color = nodeDotColor, radius = metrics.beadRadius * 0.26f, center = Offset(nx, ny))
+            drawCircle(
+                color = Color(0xFF4A2E14).copy(alpha = 0.36f),
+                radius = metrics.beadRadius * 0.20f,
+                center = Offset(nx, ny),
+            )
+            drawCircle(
+                color = LineCream,
+                radius = metrics.beadRadius * 0.12f,
+                center = Offset(nx, ny),
+            )
         }
     }
 
-    // Legal destination highlights strictly in active player's color
+    // 4. Persistent luminous animated capture trail pattern overlay
+    val isMoverCurrent = captureTrail != null && captureTrail.moverSeatIndex == state.currentSeatIndex
+    val trailAlpha = when {
+        captureTrail == null -> 0f
+        isMoverCurrent || state.activeChainNodeId != null -> 0.86f
+        else -> 0.52f
+    }
+    if (captureTrail != null && captureTrail.segments.isNotEmpty()) {
+        drawCaptureTrailOverlay(
+            metrics = metrics,
+            trail = captureTrail,
+            alpha = trailAlpha,
+            latestJumpProgress = latestJumpProgress,
+            textMeasurer = textMeasurer,
+        )
+    } else if (state.lastFrom != null && state.lastTo != null) {
+        // Gentle non-capture last-step line
+        val (fx, fy) = metrics.nodeCenter(state.lastFrom)
+        val (tx, ty) = metrics.nodeCenter(state.lastTo)
+        drawLine(
+            color = TrailLuminous.copy(alpha = 0.42f),
+            start = Offset(fx, fy),
+            end = Offset(tx, ty),
+            strokeWidth = 5.dp.toPx(),
+            cap = StrokeCap.Round,
+        )
+    }
+
+    // 5. Legal move hints when Move hints is ON
+    val activeAccent = if (state.currentSeatIndex == bottomSeatIdx) BnGold else Color.White
     if (moveHints && selectedMoves.isNotEmpty()) {
         selectedMoves.forEach { move ->
             when (move) {
@@ -510,37 +662,37 @@ private fun DrawScope.drawSholoBoard(
                     val (tx, ty) = metrics.nodeCenter(move.to)
                     val isPreview = previewNodeId == move.to
                     drawCircle(
-                        color = activeColor.copy(alpha = if (isPreview) 0.48f else 0.22f),
-                        radius = metrics.beadRadius * (if (isPreview) 0.92f else 0.66f),
+                        color = activeAccent.copy(alpha = if (isPreview) 0.55f else 0.28f),
+                        radius = metrics.beadRadius * (if (isPreview) 0.90f else 0.64f),
                         center = Offset(tx, ty),
                     )
                     drawCircle(
-                        color = activeColor,
-                        radius = metrics.beadRadius * 0.60f,
+                        color = activeAccent,
+                        radius = metrics.beadRadius * 0.62f,
                         center = Offset(tx, ty),
-                        style = Stroke(width = 2.6f),
+                        style = Stroke(width = 2.5.dp.toPx()),
                     )
                 }
                 is SholoGutiMove.Capture -> {
                     val (ox, oy) = metrics.nodeCenter(move.over)
                     drawCircle(
-                        color = activeColor.copy(alpha = 0.72f),
+                        color = TrailCaptureCross.copy(alpha = 0.85f),
                         radius = metrics.beadRadius * 1.24f,
                         center = Offset(ox, oy),
-                        style = Stroke(width = 2.6f),
+                        style = Stroke(width = 2.8.dp.toPx()),
                     )
                     val (tx, ty) = metrics.nodeCenter(move.to)
                     val isPreview = previewNodeId == move.to
                     drawCircle(
-                        color = activeColor.copy(alpha = if (isPreview) 0.56f else 0.30f),
-                        radius = metrics.beadRadius * (if (isPreview) 1.05f else 0.85f * pulseScale),
+                        color = TrailLuminous.copy(alpha = if (isPreview) 0.58f else 0.34f),
+                        radius = metrics.beadRadius * (if (isPreview) 1.04f else 0.85f * pulseScale),
                         center = Offset(tx, ty),
                     )
                     drawCircle(
-                        color = activeColor,
-                        radius = metrics.beadRadius * 0.78f,
+                        color = Color.White,
+                        radius = metrics.beadRadius * 0.80f,
                         center = Offset(tx, ty),
-                        style = Stroke(width = 3.2f),
+                        style = Stroke(width = 3.dp.toPx()),
                     )
                 }
                 SholoGutiMove.EndChain -> Unit
@@ -548,81 +700,283 @@ private fun DrawScope.drawSholoBoard(
         }
     }
 
-    // Radial-lit glossy beads with contact shadows
+    // 6. Glossy 3D bevelled disc beads (Obsidian Black vs Pearl White/Ivory)
+    val latestSeg = captureTrail?.segments?.lastOrNull()
+    val animatingLandingNode = if (latestSeg != null && latestJumpProgress < 0.999f) latestSeg.to else -1
+
     SholoTopology.nodes.forEach { node ->
         val occ = state.board[node.id]
         if (occ < 0) return@forEach
-        val seat = state.seats.getOrNull(occ) ?: return@forEach
-        val beadColor = SeatColors[seat.colorIndex.mod(SeatColors.size)]
+        val isBottomPiece = occ == bottomSeatIdx
         val (nx, ny) = metrics.nodeCenter(node.id)
-        val center = Offset(nx, ny)
         val r = metrics.beadRadius
         val isSelected = selectedNodeId == node.id
         val isPreview = previewNodeId == node.id
 
-        if (isSelected || isPreview) {
+        var center = Offset(nx, ny)
+        var liftPx = 0f
+        if (node.id == animatingLandingNode && latestSeg != null) {
+            val (fx, fy) = metrics.nodeCenter(latestSeg.from)
+            center = Offset(fx + (nx - fx) * latestJumpProgress, fy + (ny - fy) * latestJumpProgress)
+            liftPx = sin(PI * latestJumpProgress).toFloat() * jumpLiftMaxPx
+        }
+
+        drawDiscBead(
+            center = center,
+            radius = r,
+            isObsidian = isBottomPiece,
+            isSelected = isSelected,
+            isPreview = isPreview,
+            pulseScale = pulseScale,
+            liftPx = liftPx,
+            colorBlindMark = if (colorBlindMarks) (if (isBottomPiece) "●" else "◆") else null,
+            textMeasurer = textMeasurer,
+        )
+    }
+}
+
+private fun DrawScope.drawCaptureTrailOverlay(
+    metrics: SholoBoardMetrics,
+    trail: CaptureTrail,
+    alpha: Float,
+    latestJumpProgress: Float,
+    textMeasurer: TextMeasurer,
+) {
+    val lineWidth = 4.5.dp.toPx()
+    val lastIdx = trail.segments.lastIndex
+
+    // Hollow origin Start ring
+    val (origX, origY) = metrics.nodeCenter(trail.originNode)
+    drawCircle(
+        color = TrailLuminous.copy(alpha = alpha),
+        radius = metrics.beadRadius * 0.56f,
+        center = Offset(origX, origY),
+        style = Stroke(width = 3.dp.toPx()),
+    )
+    drawCircle(
+        color = Color.White.copy(alpha = alpha * 0.88f),
+        radius = metrics.beadRadius * 0.34f,
+        center = Offset(origX, origY),
+        style = Stroke(width = 1.6.dp.toPx()),
+    )
+
+    trail.segments.forEachIndexed { idx, seg ->
+        val segProgress = if (idx == lastIdx) latestJumpProgress.coerceIn(0f, 1f) else 1f
+        val (fx, fy) = metrics.nodeCenter(seg.from)
+        val (tx, ty) = metrics.nodeCenter(seg.to)
+        val (cx, cy) = metrics.nodeCenter(seg.captured)
+
+        val curX = fx + (tx - fx) * segProgress
+        val curY = fy + (ty - fy) * segProgress
+
+        // Luminous rounded path line with subtle white inner highlight
+        drawLine(
+            color = TrailLuminous.copy(alpha = alpha),
+            start = Offset(fx, fy),
+            end = Offset(curX, curY),
+            strokeWidth = lineWidth,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            color = Color.White.copy(alpha = alpha * 0.45f),
+            start = Offset(fx, fy),
+            end = Offset(curX, curY),
+            strokeWidth = lineWidth * 0.36f,
+            cap = StrokeCap.Round,
+        )
+
+        // Directional chevron arrowheads along each segment
+        if (segProgress >= 0.42f) {
+            val angle = atan2(ty - fy, tx - fx)
+            val mid1 = Offset(fx + (tx - fx) * 0.30f, fy + (ty - fy) * 0.30f)
+            drawTrailChevron(mid1, angle, 6.5.dp.toPx(), Color.White.copy(alpha = alpha))
+        }
+        if (segProgress >= 0.82f) {
+            val angle = atan2(ty - fy, tx - fx)
+            val mid2 = Offset(fx + (tx - fx) * 0.72f, fy + (ty - fy) * 0.72f)
+            drawTrailChevron(mid2, angle, 6.5.dp.toPx(), Color.White.copy(alpha = alpha))
+        }
+
+        // Fading ghost bead outline + diagonal strike (×) at each captured node
+        if (segProgress >= 0.48f) {
+            val cr = metrics.beadRadius * 0.68f
             drawCircle(
-                color = beadColor.copy(alpha = 0.32f),
-                radius = r * (if (isSelected) 1.44f * pulseScale else 1.28f),
-                center = center,
+                color = Color.White.copy(alpha = alpha * 0.40f),
+                radius = cr,
+                center = Offset(cx, cy),
+                style = Stroke(width = 2.dp.toPx()),
             )
-            drawCircle(
-                color = beadColor,
-                radius = r * 1.28f,
-                center = center,
-                style = Stroke(width = 3.0f),
+            val cross = cr * 0.62f
+            drawLine(
+                color = TrailCaptureCross.copy(alpha = alpha),
+                start = Offset(cx - cross, cy - cross),
+                end = Offset(cx + cross, cy + cross),
+                strokeWidth = 3.dp.toPx(),
+                cap = StrokeCap.Round,
+            )
+            drawLine(
+                color = TrailCaptureCross.copy(alpha = alpha),
+                start = Offset(cx + cross, cy - cross),
+                end = Offset(cx - cross, cy + cross),
+                strokeWidth = 3.dp.toPx(),
+                cap = StrokeCap.Round,
             )
         }
 
-        // Ground contact shadow
-        drawOval(
-            color = Color.Black.copy(alpha = 0.48f),
-            topLeft = Offset(center.x - r * 0.92f, center.y - r * 0.40f + 3.5f),
-            size = Size(r * 1.84f, r * 1.5f),
-        )
-        // Dark rim
-        drawCircle(color = Color(0xFF0E151C), radius = r + 2.2f, center = center)
-        // Radial-lit glossy bead sphere
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    blendBead(Color.White, beadColor, 0.36f),
-                    beadColor,
-                    blendBead(Color.Black, beadColor, 0.30f),
-                ),
-                center = Offset(center.x - r * 0.28f, center.y - r * 0.30f),
-                radius = r * 1.38f,
-            ),
-            radius = r,
-            center = center,
-        )
-        // Specular glint
-        drawCircle(
-            color = Color.White.copy(alpha = 0.34f),
-            radius = r * 0.24f,
-            center = Offset(center.x - r * 0.30f, center.y - r * 0.30f),
-        )
-
-        if (colorBlindMarks) {
-            val shape = SeatShapes[seat.colorIndex.mod(SeatShapes.size)]
-            val layout = textMeasurer.measure(
-                text = shape,
-                style = TextStyle(color = BnBackground, fontSize = 11.sp, fontWeight = FontWeight.Bold),
+        // Tiny numbered step dots (1, 2, 3…) for multi-jump chains, clamped cleanly inside board bounds
+        if (trail.segments.size >= 2 && segProgress >= 0.90f) {
+            val badgeR = (metrics.beadRadius * 0.36f).coerceIn(6.dp.toPx(), 8.5.dp.toPx())
+            val edgePad = badgeR + 3.dp.toPx()
+            val signX = if (tx + metrics.beadRadius * 1.4f > size.width) -1f else 1f
+            val signY = if (ty - metrics.beadRadius * 1.4f < 0f) 1f else -1f
+            val badgeCenter = Offset(
+                (tx + signX * metrics.beadRadius * 0.62f).coerceIn(edgePad, (size.width - edgePad).coerceAtLeast(edgePad)),
+                (ty + signY * metrics.beadRadius * 0.62f).coerceIn(edgePad, (size.height - edgePad).coerceAtLeast(edgePad)),
+            )
+            drawCircle(
+                color = TrailLuminous.copy(alpha = alpha),
+                radius = badgeR,
+                center = badgeCenter,
+            )
+            drawCircle(
+                color = Color.White.copy(alpha = alpha),
+                radius = badgeR,
+                center = badgeCenter,
+                style = Stroke(width = 1.2.dp.toPx()),
+            )
+            val num = textMeasurer.measure(
+                text = (idx + 1).toString(),
+                style = TextStyle(color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold),
             )
             drawText(
-                textLayoutResult = layout,
-                topLeft = Offset(center.x - layout.size.width / 2f, center.y - layout.size.height / 2f),
+                num,
+                topLeft = Offset(badgeCenter.x - num.size.width / 2f, badgeCenter.y - num.size.height / 2f),
             )
         }
     }
 }
 
-private fun blendBead(fg: Color, bg: Color, alpha: Float): Color {
-    val inv = 1f - alpha
-    return Color(
-        red = fg.red * alpha + bg.red * inv,
-        green = fg.green * alpha + bg.green * inv,
-        blue = fg.blue * alpha + bg.blue * inv,
-        alpha = 1f,
+private fun DrawScope.drawTrailChevron(center: Offset, angleRad: Float, sizePx: Float, color: Color) {
+    val back = angleRad + PI.toFloat()
+    val spread = 0.58f
+    val p1 = Offset(center.x + cos(back + spread) * sizePx, center.y + sin(back + spread) * sizePx)
+    val p2 = Offset(center.x + cos(back - spread) * sizePx, center.y + sin(back - spread) * sizePx)
+    val path = Path().apply {
+        moveTo(p1.x, p1.y)
+        lineTo(center.x, center.y)
+        lineTo(p2.x, p2.y)
+    }
+    drawPath(path, color = color, style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+}
+
+private fun DrawScope.drawDiscBead(
+    center: Offset,
+    radius: Float,
+    isObsidian: Boolean,
+    isSelected: Boolean,
+    isPreview: Boolean,
+    pulseScale: Float,
+    liftPx: Float,
+    colorBlindMark: String?,
+    textMeasurer: TextMeasurer,
+) {
+    val drawCenter = Offset(center.x, center.y - liftPx)
+
+    // Soft ground contact shadow that shrinks when jumping
+    val shadowScale = (1f - liftPx / 52f).coerceIn(0.6f, 1f)
+    drawOval(
+        color = Color.Black.copy(alpha = 0.34f * shadowScale),
+        topLeft = Offset(center.x - radius * 0.90f * shadowScale, center.y - radius * 0.46f + 2.5.dp.toPx()),
+        size = Size(radius * 1.80f * shadowScale, radius * 1.50f * shadowScale),
     )
+
+    if (isSelected || isPreview) {
+        val ringCol = if (isObsidian) BnGold else Color.White
+        drawCircle(
+            color = ringCol.copy(alpha = 0.30f),
+            radius = radius * (if (isSelected) 1.32f * pulseScale else 1.24f),
+            center = drawCenter,
+        )
+        drawCircle(
+            color = ringCol,
+            radius = radius * 1.24f,
+            center = drawCenter,
+            style = Stroke(width = 2.6.dp.toPx()),
+        )
+    }
+
+    // Outer bevel rim
+    val rimColor = if (isObsidian) Color(0xFF0A0D11) else Color(0xFF7D7161)
+    drawCircle(color = rimColor, radius = radius * 1.03f, center = drawCenter)
+
+    // Radial-lit glossy 3D bevelled disc body
+    val bodyBrush = if (isObsidian) {
+        Brush.radialGradient(
+            colors = listOf(ObsidianLight, ObsidianMid, ObsidianDark),
+            center = Offset(drawCenter.x - radius * 0.28f, drawCenter.y - radius * 0.30f),
+            radius = radius * 1.45f,
+        )
+    } else {
+        Brush.radialGradient(
+            colors = listOf(IvoryLight, IvoryMid, IvoryDark),
+            center = Offset(drawCenter.x - radius * 0.28f, drawCenter.y - radius * 0.30f),
+            radius = radius * 1.45f,
+        )
+    }
+    drawCircle(brush = bodyBrush, radius = radius, center = drawCenter)
+
+    // Concentric metallic inner groove ring
+    drawCircle(
+        color = if (isObsidian) Color.White.copy(alpha = 0.28f) else Color(0xFF5A4E40).copy(alpha = 0.35f),
+        radius = radius * 0.78f,
+        center = drawCenter,
+        style = Stroke(width = (radius * 0.08f).coerceAtLeast(1.2f)),
+    )
+
+    // Original symmetrical diamond-compass / lotus emblem (zero fleur-de-lis copy)
+    val emblemColor = if (isObsidian) Color.White.copy(alpha = 0.90f) else Color(0xFF2B313A).copy(alpha = 0.88f)
+    val er = radius * 0.44f
+    val diamond = Path().apply {
+        moveTo(drawCenter.x, drawCenter.y - er)
+        lineTo(drawCenter.x + er * 0.62f, drawCenter.y)
+        lineTo(drawCenter.x, drawCenter.y + er)
+        lineTo(drawCenter.x - er * 0.62f, drawCenter.y)
+        close()
+    }
+    val crossDiamond = Path().apply {
+        moveTo(drawCenter.x - er, drawCenter.y)
+        lineTo(drawCenter.x, drawCenter.y - er * 0.62f)
+        lineTo(drawCenter.x + er, drawCenter.y)
+        lineTo(drawCenter.x, drawCenter.y + er * 0.62f)
+        close()
+    }
+    drawPath(diamond, color = emblemColor)
+    drawPath(crossDiamond, color = emblemColor)
+    drawCircle(
+        color = if (isObsidian) ObsidianMid else IvoryLight,
+        radius = radius * 0.14f,
+        center = drawCenter,
+    )
+
+    // Crisp specular glint
+    drawCircle(
+        color = Color.White.copy(alpha = if (isObsidian) 0.26f else 0.48f),
+        radius = radius * 0.22f,
+        center = Offset(drawCenter.x - radius * 0.32f, drawCenter.y - radius * 0.32f),
+    )
+
+    if (colorBlindMark != null) {
+        val markLayout = textMeasurer.measure(
+            text = colorBlindMark,
+            style = TextStyle(
+                color = if (isObsidian) BnGold else Color(0xFF1F2730),
+                fontSize = 8.sp,
+                fontWeight = FontWeight.Bold,
+            ),
+        )
+        drawText(
+            markLayout,
+            topLeft = Offset(drawCenter.x - markLayout.size.width / 2f, drawCenter.y + radius * 0.36f),
+        )
+    }
 }

@@ -16,13 +16,15 @@ import kotlin.math.sqrt
  */
 object CarromPhysics {
     const val FIXED_DT = 1.0 / 120.0
+    const val FRAME_STRIDE = 2 // 60 Hz recorded playback frames
+    const val POCKET_SHRINK_STEPS = 22 // ~183ms shrink at 120 Hz
     const val MAX_SIM_SECONDS = 8.0
     const val COIN_RESTITUTION = 0.85
     const val WALL_RESTITUTION = 0.72
-    const val FRICTION_DECEL = 0.62
+    const val FRICTION_DECEL = 0.38
     const val STOP_EPSILON = 0.012
-    const val MAX_SHOT_SPEED = 1.65
-    const val MIN_SHOT_SPEED = 0.22
+    const val MAX_SHOT_SPEED = 1.15
+    const val MIN_SHOT_SPEED = 0.24
     const val MAX_SUBSTEP_DISPLACEMENT = CarromGeometry.COIN_RADIUS * 0.28
 
     private const val MASS_COIN = 1.0
@@ -33,6 +35,7 @@ object CarromPhysics {
         val pocketedEvents: List<CarromPocketEvent>,
         val touchedAnyCoin: Boolean,
         val frames: List<CarromShotFrame>,
+        val playbackEvents: List<CarromPlaybackEvent>,
         val elapsedSeconds: Double,
     )
 
@@ -165,6 +168,7 @@ object CarromPhysics {
         var pocketed: Boolean,
         val radius: Double,
         val invMass: Double,
+        var pocketedAtStep: Int = -1,
     )
 
     /**
@@ -237,14 +241,17 @@ object CarromPhysics {
         }
 
         val pocketEvents = mutableListOf<CarromPocketEvent>()
-        val frames = if (recordFrames) mutableListOf<CarromShotFrame>() else emptyList<CarromShotFrame>().toMutableList()
+        val playbackEvents = mutableListOf<CarromPlaybackEvent>()
+        val frames = if (recordFrames) mutableListOf<CarromShotFrame>() else mutableListOf()
         var touchedAnyCoin = false
         var elapsed = 0.0
         var stepIndex = 0
         val maxSteps = (MAX_SIM_SECONDS / FIXED_DT).toInt()
+        var lastCoinSoundStep = -10
+        var lastWallSoundStep = -10
 
         if (recordFrames) {
-            frames.add(snapshotBodies(bodies))
+            frames.add(snapshotBodies(bodies, stepIndex, 0.0))
         }
 
         while (stepIndex < maxSteps) {
@@ -275,11 +282,26 @@ object CarromPhysics {
                         val d = hypot(b.x - px, b.y - py)
                         if (d < CarromGeometry.POCKET_CAPTURE_DIST) {
                             b.pocketed = true
+                            b.pocketedAtStep = stepIndex
                             b.vx = 0.0
                             b.vy = 0.0
                             b.x = px
                             b.y = py
                             pocketEvents.add(CarromPocketEvent(b.id, b.type, pIdx))
+                            if (recordFrames) {
+                                val evtType = when (b.type) {
+                                    CarromCoinType.STRIKER -> CarromPlaybackEventType.POCKET_FOUL
+                                    CarromCoinType.QUEEN -> CarromPlaybackEventType.POCKET_QUEEN
+                                    else -> CarromPlaybackEventType.POCKET_COIN
+                                }
+                                playbackEvents.add(
+                                    CarromPlaybackEvent(
+                                        frameIndex = frames.size,
+                                        type = evtType,
+                                        intensity = 0.9,
+                                    ),
+                                )
+                            }
                             break
                         }
                     }
@@ -290,19 +312,42 @@ object CarromPhysics {
                     if (b.pocketed) continue
                     val minBound = CarromGeometry.BOARD_MIN + b.radius
                     val maxBound = CarromGeometry.BOARD_MAX - b.radius
+                    var wallHitSpeed = 0.0
                     if (b.x < minBound) {
                         b.x = minBound
-                        if (b.vx < 0) b.vx = -b.vx * WALL_RESTITUTION
+                        if (b.vx < 0) {
+                            wallHitSpeed = maxOf(wallHitSpeed, abs(b.vx))
+                            b.vx = -b.vx * WALL_RESTITUTION
+                        }
                     } else if (b.x > maxBound) {
                         b.x = maxBound
-                        if (b.vx > 0) b.vx = -b.vx * WALL_RESTITUTION
+                        if (b.vx > 0) {
+                            wallHitSpeed = maxOf(wallHitSpeed, abs(b.vx))
+                            b.vx = -b.vx * WALL_RESTITUTION
+                        }
                     }
                     if (b.y < minBound) {
                         b.y = minBound
-                        if (b.vy < 0) b.vy = -b.vy * WALL_RESTITUTION
+                        if (b.vy < 0) {
+                            wallHitSpeed = maxOf(wallHitSpeed, abs(b.vy))
+                            b.vy = -b.vy * WALL_RESTITUTION
+                        }
                     } else if (b.y > maxBound) {
                         b.y = maxBound
-                        if (b.vy > 0) b.vy = -b.vy * WALL_RESTITUTION
+                        if (b.vy > 0) {
+                            wallHitSpeed = maxOf(wallHitSpeed, abs(b.vy))
+                            b.vy = -b.vy * WALL_RESTITUTION
+                        }
+                    }
+                    if (recordFrames && wallHitSpeed > 0.08 && stepIndex - lastWallSoundStep >= 6) {
+                        lastWallSoundStep = stepIndex
+                        playbackEvents.add(
+                            CarromPlaybackEvent(
+                                frameIndex = frames.size,
+                                type = CarromPlaybackEventType.WALL_HIT,
+                                intensity = (wallHitSpeed / MAX_SHOT_SPEED).coerceIn(0.2, 0.9),
+                            ),
+                        )
                     }
                 }
 
@@ -347,6 +392,18 @@ object CarromPhysics {
                                 a.vy -= iy * a.invMass
                                 b.vx += ix * b.invMass
                                 b.vy += iy * b.invMass
+
+                                if (recordFrames && abs(velAlongNormal) > 0.06 && stepIndex - lastCoinSoundStep >= 4) {
+                                    lastCoinSoundStep = stepIndex
+                                    val isStrikerInvolved = a.type == CarromCoinType.STRIKER || b.type == CarromCoinType.STRIKER
+                                    playbackEvents.add(
+                                        CarromPlaybackEvent(
+                                            frameIndex = frames.size,
+                                            type = if (isStrikerInvolved) CarromPlaybackEventType.STRIKER_HIT else CarromPlaybackEventType.COIN_HIT,
+                                            intensity = (abs(velAlongNormal) / MAX_SHOT_SPEED).coerceIn(0.2, 1.0),
+                                        ),
+                                    )
+                                }
                             }
                         }
                     }
@@ -372,8 +429,21 @@ object CarromPhysics {
             elapsed += FIXED_DT
 
             // Capture animation frame at 60 FPS (every 2 fixed steps)
-            if (recordFrames && stepIndex % 2 == 0) {
-                frames.add(snapshotBodies(bodies))
+            if (recordFrames && stepIndex % FRAME_STRIDE == 0) {
+                frames.add(snapshotBodies(bodies, stepIndex, elapsed))
+            }
+        }
+
+        // If any piece was pocketed near the very end, record tail shrink frames (~180ms)
+        if (recordFrames) {
+            val latestPocketStep = bodies.filter { it.pocketedAtStep >= 0 }.maxOfOrNull { it.pocketedAtStep } ?: -1
+            if (latestPocketStep >= 0) {
+                val targetStep = latestPocketStep + POCKET_SHRINK_STEPS
+                while (stepIndex < targetStep) {
+                    stepIndex += FRAME_STRIDE
+                    elapsed += FIXED_DT * FRAME_STRIDE
+                    frames.add(snapshotBodies(bodies, stepIndex, elapsed))
+                }
             }
         }
 
@@ -391,21 +461,47 @@ object CarromPhysics {
         }
 
         if (recordFrames) {
-            frames.add(snapshotBodies(bodies))
+            val finalSnapshot = snapshotBodies(bodies, stepIndex + POCKET_SHRINK_STEPS, elapsed)
+            if (frames.isNotEmpty() && finalSnapshot.timeSec <= frames.last().timeSec) {
+                frames[frames.lastIndex] = finalSnapshot.copy(timeSec = frames.last().timeSec)
+            } else {
+                frames.add(finalSnapshot)
+            }
         }
+
+        val maxFrameIdx = (frames.size - 1).coerceAtLeast(0)
+        val clampedEvents = playbackEvents.map { it.copy(frameIndex = it.frameIndex.coerceIn(0, maxFrameIdx)) }
 
         return SimulationResult(
             finalPieces = finalPieces,
             pocketedEvents = pocketEvents,
             touchedAnyCoin = touchedAnyCoin,
             frames = frames,
+            playbackEvents = clampedEvents,
             elapsedSeconds = elapsed,
         )
     }
 
-    private fun snapshotBodies(bodies: List<SimBody>): CarromShotFrame =
+    private fun snapshotBodies(bodies: List<SimBody>, currentStep: Int, elapsedSec: Double): CarromShotFrame =
         CarromShotFrame(
-            pieces = bodies.map { CarromPieceSnapshot(it.id, round4(it.x), round4(it.y), it.pocketed) }
+            timeSec = round4(elapsedSec),
+            pieces = bodies.map { b ->
+                val shrink = if (b.pocketedAtStep >= 0) {
+                    val age = (currentStep - b.pocketedAtStep).coerceAtLeast(0)
+                    (1.0 - age.toDouble() / POCKET_SHRINK_STEPS.toDouble()).coerceIn(0.0, 1.0)
+                } else {
+                    1.0
+                }
+                val alpha = if (b.pocketedAtStep >= 0) shrink else 1.0
+                CarromPieceSnapshot(
+                    id = b.id,
+                    x = round4(b.x),
+                    y = round4(b.y),
+                    pocketed = b.pocketed && shrink <= 0.001,
+                    scale = round4(shrink),
+                    alpha = round4(alpha),
+                )
+            },
         )
 
     private fun round4(v: Double): Double =

@@ -322,14 +322,14 @@ fun BoardNestApp(
                         onToggleSholoQuickRace = { viewModel.toggleSholoQuickRace() },
                         onSelectCarromPreset = { viewModel.selectCarromPreset(it) },
                         onSelectChessClock = { viewModel.selectChessClock(it) },
-                        onContinue = {
-                            when (setup.selectedMode) {
-                                MatchMode.COMPUTER -> navController.navigate(DifficultyRoute)
+                        onModeChosen = { mode ->
+                            when (mode) {
+                                MatchMode.COMPUTER -> navController.navigate(DifficultyRoute) { launchSingleTop = true }
                                 MatchMode.SAME_WIFI, MatchMode.BLUETOOTH -> {
                                     viewModel.openNearbySession()
-                                    navController.navigate(NearbyRoute)
+                                    navController.navigate(NearbyRoute) { launchSingleTop = true }
                                 }
-                                else -> navController.navigate(PlayersRoute)
+                                else -> navController.navigate(PlayersRoute) { launchSingleTop = true }
                             }
                         },
                     )
@@ -511,6 +511,7 @@ fun BoardNestApp(
                         onRollDie = { if (isMpActive) viewModel.onMpLudoRoll() else viewModel.onLudoRoll() },
                         onTokenTap = { if (isMpActive) viewModel.onMpLudoTokenTap(it) else viewModel.onLudoTokenTap(it) },
                         onBlockedTap = { if (!isMpActive) viewModel.playBlockedTick() },
+                        onDieSettled = { if (!isMpActive) viewModel.onLudoDieSettled() },
                         onOpenSettings = { openSettings(true) },
                         onPause = {
                             if (!isMpActive) viewModel.setMatchPaused(true)
@@ -609,6 +610,9 @@ fun BoardNestApp(
                             if (isMpActive) viewModel.onMpCarromShoot(basePos, dx, dy, power)
                             else viewModel.onCarromShoot(basePos, dx, dy, power)
                         },
+                        onPlaybackFinished = { if (!isMpActive) viewModel.onCarromPlaybackFinished() },
+                        onPlayClink = { intensity -> if (!isMpActive) viewModel.playCarromClink(intensity) },
+                        onPlayPocket = { if (!isMpActive) viewModel.playCarromPocket() },
                         onOpenSettings = { openSettings(true) },
                         onPause = {
                             if (!isMpActive) viewModel.setMatchPaused(true)

@@ -50,6 +50,7 @@ data class CarromPocketEvent(
 @Serializable
 data class CarromShotFrame(
     val pieces: List<CarromPieceSnapshot>,
+    val timeSec: Double = 0.0,
 )
 
 @Serializable
@@ -58,6 +59,33 @@ data class CarromPieceSnapshot(
     val x: Double,
     val y: Double,
     val pocketed: Boolean,
+    val scale: Double = 1.0,
+    val alpha: Double = 1.0,
+)
+
+@Serializable
+enum class CarromPlaybackEventType {
+    COIN_HIT,
+    STRIKER_HIT,
+    WALL_HIT,
+    POCKET_COIN,
+    POCKET_QUEEN,
+    POCKET_FOUL,
+}
+
+@Serializable
+data class CarromPlaybackEvent(
+    val frameIndex: Int,
+    val type: CarromPlaybackEventType,
+    val intensity: Double = 0.7,
+)
+
+data class CarromShotPlayback(
+    val frames: List<CarromShotFrame>,
+    val finalState: CarromState,
+    val events: List<CarromPlaybackEvent>,
+    val shooterSeatIndex: Int,
+    val durationSec: Double,
 )
 
 @Serializable
@@ -70,6 +98,8 @@ data class CarromShotSummary(
     val pocketed: List<CarromPocketEvent>,
     val touchedAnyCoin: Boolean,
     val frames: List<CarromShotFrame> = emptyList(),
+    val playbackEvents: List<CarromPlaybackEvent> = emptyList(),
+    val durationSec: Double = 0.0,
 )
 
 @Serializable

@@ -17,6 +17,10 @@ data class SholoBoardMetrics(
     val beadRadius: Float,
     val hitRadius: Float,
     val rotate180: Boolean = false,
+    val cellStep: Float = min(stepX, stepY),
+    val safeEdgeMargin: Float = cellStep * SAFE_EDGE_MARGIN_RATIO,
+    val boardVisualWidth: Float = (SholoTopology.GRID_COLS - 1) * cellStep + 2f * safeEdgeMargin,
+    val boardVisualHeight: Float = (SholoTopology.GRID_ROWS - 1) * cellStep + 2f * safeEdgeMargin,
 ) {
     fun nodeCenter(nodeId: Int): Pair<Float, Float> {
         val node = SholoTopology.node(nodeId)
@@ -26,43 +30,55 @@ data class SholoBoardMetrics(
     }
 
     companion object {
+        const val BEAD_RADIUS_RATIO = 0.30f
+        const val SAFE_EDGE_MARGIN_RATIO = 0.62f
+        const val HIT_RADIUS_MAX_STEP_RATIO = 0.46f
+
         fun fromCanvas(
             width: Float,
             height: Float,
             minHitRadiusPx: Float = 24f,
-            horizontalPaddingDpPx: Float = 24f,
-            verticalPaddingDpPx: Float = 20f,
+            horizontalPaddingDpPx: Float = 0f,
+            verticalPaddingDpPx: Float = 0f,
             rotate180: Boolean = false,
+            beadRadiusRatio: Float = BEAD_RADIUS_RATIO,
+            safeEdgeMarginRatio: Float = SAFE_EDGE_MARGIN_RATIO,
+            maxBeadRadiusPx: Float = Float.MAX_VALUE,
+            minBeadRadiusPx: Float = 5.5f,
         ): SholoBoardMetrics {
+            val colsSpan = (SholoTopology.GRID_COLS - 1).toFloat()
+            val rowsSpan = (SholoTopology.GRID_ROWS - 1).toFloat()
             val availW = (width - horizontalPaddingDpPx * 2f).coerceAtLeast(40f)
             val availH = (height - verticalPaddingDpPx * 2f).coerceAtLeast(80f)
 
-            // Preserve crisp tall proportion matching the 5x9 Sholo Guti board (aspect ~4:8)
-            val idealRatio = (SholoTopology.GRID_COLS - 1).toFloat() / (SholoTopology.GRID_ROWS - 1).toFloat()
-            val boardW: Float
-            val boardH: Float
-            if (availW / availH > idealRatio) {
-                boardH = availH
-                boardW = boardH * idealRatio
-            } else {
-                boardW = availW
-                boardH = boardW / idealRatio
-            }
-            val stepX = boardW / (SholoTopology.GRID_COLS - 1)
-            val stepY = boardH / (SholoTopology.GRID_ROWS - 1)
-            val beadRadius = (min(stepX, stepY) * 0.29f).coerceAtLeast(6f)
-            // Enforce generous hit target (at least ~48dp diameter equivalent when passed density-scaled px)
-            val hitRadius = maxOf(min(stepX, stepY) * 0.48f, minHitRadiusPx)
+            val stepByWidth = availW / (colsSpan + 2f * safeEdgeMarginRatio)
+            val stepByHeight = availH / (rowsSpan + 2f * safeEdgeMarginRatio)
+            val cellStep = min(stepByWidth, stepByHeight)
+            val safeEdgeMargin = cellStep * safeEdgeMarginRatio
+            val gridW = colsSpan * cellStep
+            val gridH = rowsSpan * cellStep
+            val boardVisualWidth = gridW + 2f * safeEdgeMargin
+            val boardVisualHeight = gridH + 2f * safeEdgeMargin
+
+            val rawBeadRadius = cellStep * beadRadiusRatio
+            val beadRadius = rawBeadRadius.coerceIn(minBeadRadiusPx.coerceAtMost(rawBeadRadius), maxBeadRadiusPx)
+            // Keep touch targets generous while strictly preventing overlap between adjacent nodes.
+            val hitRadius = min(cellStep * HIT_RADIUS_MAX_STEP_RATIO, maxOf(beadRadius * 1.55f, minHitRadiusPx))
+
             return SholoBoardMetrics(
                 width = width,
                 height = height,
-                originX = (width - boardW) * 0.5f,
-                originY = (height - boardH) * 0.5f,
-                stepX = stepX,
-                stepY = stepY,
+                originX = (width - gridW) * 0.5f,
+                originY = (height - gridH) * 0.5f,
+                stepX = cellStep,
+                stepY = cellStep,
                 beadRadius = beadRadius,
                 hitRadius = hitRadius,
                 rotate180 = rotate180,
+                cellStep = cellStep,
+                safeEdgeMargin = safeEdgeMargin,
+                boardVisualWidth = boardVisualWidth,
+                boardVisualHeight = boardVisualHeight,
             )
         }
     }
@@ -84,7 +100,7 @@ object SholoGutiHitTester {
         metrics: SholoBoardMetrics,
     ): SholoHitResult {
         var bestId = -1
-        var bestDist = metrics.hitRadius
+        var bestDist = Float.MAX_VALUE
         for (node in SholoTopology.nodes) {
             val (nx, ny) = metrics.nodeCenter(node.id)
             val d = hypot(x - nx, y - ny)

@@ -10,16 +10,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
 
       - name: Generate debug keystore if missing
         run: |
@@ -35,24 +35,35 @@ jobs:
 
       - name: Build debug APK
         run: |
-          chmod +x gradlew
-          ./gradlew assembleDebug --no-configuration-cache
+          if [ -f gradle/wrapper/gradle-wrapper.jar ] && [ -f ./gradlew ]; then
+            chmod +x gradlew
+            ./gradlew assembleDebug --no-configuration-cache
+          else
+            VER=$(grep -oE 'gradle-[0-9]+\.[0-9]+(\.[0-9]+)?' gradle/wrapper/gradle-wrapper.properties 2>/dev/null | head -n1 | cut -d- -f2 || true)
+            curl -sSL "https://services.gradle.org/distributions/gradle-${VER:-8.11.1}-bin.zip" -o /tmp/gradle.zip
+            unzip -q /tmp/gradle.zip -d /tmp/g
+            /tmp/g/gradle-*/bin/gradle assembleDebug --no-configuration-cache
+          fi
 
       - name: Upload debug APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: BoardNest-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+          archive: false
           if-no-files-found: error
 
       - name: Run unit tests
         continue-on-error: true
         run: |
-          ./gradlew testDebugUnitTest --no-configuration-cache || (sleep 20 && ./gradlew testDebugUnitTest --no-configuration-cache)
+          if [ -f gradle/wrapper/gradle-wrapper.jar ] && [ -f ./gradlew ]; then
+            ./gradlew testDebugUnitTest --no-configuration-cache || (sleep 20 && ./gradlew testDebugUnitTest --no-configuration-cache)
+          else
+            /tmp/g/gradle-*/bin/gradle testDebugUnitTest --no-configuration-cache || (sleep 20 && /tmp/g/gradle-*/bin/gradle testDebugUnitTest --no-configuration-cache)
+          fi
 
       - name: Upload unit test report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: unit-test-report
           path: app/build/reports/tests/testDebugUnitTest/
