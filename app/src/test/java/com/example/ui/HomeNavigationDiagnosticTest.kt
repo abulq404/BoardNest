@@ -37,7 +37,7 @@ class HomeNavigationAndIconsTest {
 
     @Test
     fun allGameArtworkIconsRenderWithoutError() {
-        assertEquals(5, GameId.entries.size)
+        assertEquals(6, GameId.entries.size)
         composeRule.setContent {
             BoardNestTheme {
                 Row {
@@ -91,6 +91,7 @@ class HomeNavigationAndIconsTest {
         composeRule.onNodeWithText("Connect dots, claim boxes").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Flick striker, pocket coins").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Timeless tactical duel").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Three in a row").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("2–4 Players").assertDoesNotExist()
         composeRule.onNodeWithText("1–2 Players").assertDoesNotExist()
         composeRule.onNodeWithText("1–4 Players").assertDoesNotExist()
@@ -120,6 +121,9 @@ class HomeNavigationAndIconsTest {
 
         composeRule.onNodeWithTag("game_card_chess").performScrollTo().performClick()
         assertEquals(GameId.CHESS, selectedGame)
+
+        composeRule.onNodeWithTag("game_card_tic_tac_toe").performScrollTo().performClick()
+        assertEquals(GameId.TIC_TAC_TOE, selectedGame)
         composeRule.onNodeWithText("Coming soon").assertDoesNotExist()
 
         // Trailing X opens discard confirmation dialog without firing resume

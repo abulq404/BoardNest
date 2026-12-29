@@ -16,6 +16,7 @@ import com.example.multiplayer.protocol.TransportType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -24,8 +25,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import java.io.DataInputStream
-import java.io.DataOutputStream
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -68,7 +69,7 @@ class BluetoothRfcommTransport(
     private var insecureServerSocket: BluetoothServerSocket? = null
     private var discoveryReceiver: BroadcastReceiver? = null
     private val sockets = ConcurrentHashMap<String, BluetoothSocket>()
-    private val outputs = ConcurrentHashMap<String, DataOutputStream>()
+    private val outgoingChannels = ConcurrentHashMap<String, Channel<ByteArray>>()
     private val seenAddresses = ConcurrentHashMap.newKeySet<String>()
     @Volatile private var connectingInProgress = false
 
@@ -370,25 +371,35 @@ class BluetoothRfcommTransport(
 
     private fun attachSocket(peerId: String, peerName: String, socket: BluetoothSocket) {
         try {
-            val out = DataOutputStream(socket.outputStream)
-            val input = DataInputStream(socket.inputStream)
+            val out = BufferedOutputStream(socket.outputStream)
+            val input = BufferedInputStream(socket.inputStream)
+            val outChannel = Channel<ByteArray>(capacity = 64)
             sockets[peerId] = socket
-            outputs[peerId] = out
+            outgoingChannels[peerId] = outChannel
             _events.tryEmit(TransportEvent.PeerConnected(peerId, peerName))
+
+            // Dedicated IO writer coroutine guarantees strict frame ordering without blocking callers.
+            scope.launch {
+                try {
+                    for (frame in outChannel) {
+                        LengthPrefixedFraming.writeFrame(out, frame)
+                    }
+                } catch (_: Exception) {
+                    // Disconnect handled in finally
+                } finally {
+                    disconnectPeer(peerId)
+                }
+            }
+
+            // Dedicated IO reader coroutine decodes 4-byte big-endian length-prefixed UTF-8 frames.
             scope.launch {
                 try {
                     while (socket.isConnected) {
-                        val len = input.readInt()
-                        if (len <= 0 || len > MAX_PAYLOAD_BYTES) {
-                            _events.tryEmit(TransportEvent.Error("Oversized packet ignored"))
-                            break
-                        }
-                        val bytes = ByteArray(len)
-                        input.readFully(bytes)
-                        _events.tryEmit(TransportEvent.BytesReceived(peerId, bytes))
+                        val payload = LengthPrefixedFraming.readFrame(input) ?: break
+                        _events.tryEmit(TransportEvent.BytesReceived(peerId, payload))
                     }
                 } catch (_: Exception) {
-                    // Normal disconnect
+                    // Normal disconnect or malformed frame
                 } finally {
                     disconnectPeer(peerId)
                 }
@@ -410,30 +421,25 @@ class BluetoothRfcommTransport(
     }
 
     override fun sendBytes(endpointId: String, bytes: ByteArray): Boolean {
-        if (bytes.size > MAX_PAYLOAD_BYTES) return false
-        val out = outputs[endpointId] ?: return false
-        scope.launch {
-            try {
-                synchronized(out) {
-                    out.writeInt(bytes.size)
-                    out.write(bytes)
-                    out.flush()
-                }
-            } catch (_: Exception) {
-                disconnectPeer(endpointId)
-            }
+        if (bytes.isEmpty() || bytes.size > MAX_PAYLOAD_BYTES) return false
+        val channel = outgoingChannels[endpointId] ?: return false
+        val result = channel.trySend(bytes)
+        if (result.isFailure) {
+            if (result.isClosed) disconnectPeer(endpointId)
+            return false
         }
         return true
     }
 
     override fun broadcastBytes(bytes: ByteArray) {
-        if (bytes.size > MAX_PAYLOAD_BYTES) return
-        outputs.keys.toList().forEach { peerId -> sendBytes(peerId, bytes) }
+        if (bytes.isEmpty() || bytes.size > MAX_PAYLOAD_BYTES) return
+        outgoingChannels.keys.toList().forEach { peerId -> sendBytes(peerId, bytes) }
     }
 
     override fun disconnectPeer(endpointId: String) {
         val sock = sockets.remove(endpointId)
-        outputs.remove(endpointId)
+        val ch = outgoingChannels.remove(endpointId)
+        ch?.close()
         runCatching { sock?.close() }
         if (sock != null) {
             _events.tryEmit(TransportEvent.PeerDisconnected(endpointId, "Disconnected"))

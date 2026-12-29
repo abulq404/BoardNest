@@ -12,6 +12,8 @@ import com.example.games.dots.DotsState
 import com.example.games.ludo.GridCoord
 import com.example.games.ludo.LudoState
 import com.example.games.shologuti.SholoGutiState
+import com.example.games.tictactoe.TicTacToeEngine
+import com.example.games.tictactoe.TicTacToeState
 
 data class DotsSessionUiState(
     val state: DotsState? = null,
@@ -141,6 +143,23 @@ data class ChessSessionUiState(
     val pendingPromotionFrom: Int? = null,
     val pendingPromotionTo: Int? = null,
     val turnTimeRemainingSec: Int = 0,
+    val toastMessageKey: String? = null,
+    val seq: Long = 0L,
+) {
+    val movesMade: Int
+        get() = state?.let { it.turnNumber - 1 } ?: 0
+}
+
+data class TicTacToeSessionUiState(
+    val state: TicTacToeState? = null,
+    val mode: MatchMode = MatchMode.COMPUTER,
+    val difficulty: Difficulty = Difficulty.MEDIUM,
+    val rules: RuleConfig = RuleConfig(),
+    val outcome: GameOutcome? = null,
+    val isAiThinking: Boolean = false,
+    val turnTimeRemainingSec: Int = TicTacToeEngine.TURN_DURATION_SECONDS,
+    val turnTimeTotalSec: Int = TicTacToeEngine.TURN_DURATION_SECONDS,
+    val turnDeadlineMs: Long = 0L,
     val toastMessageKey: String? = null,
     val seq: Long = 0L,
 ) {

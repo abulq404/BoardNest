@@ -273,6 +273,11 @@ data class ChessMoveActionDto(
 )
 
 @Serializable
+data class TicTacToeMoveActionDto(
+    val cellIndex: Int
+)
+
+@Serializable
 data class LobbyRulesDto(
     val dotsBoardSize: Int = 5,
     val ludoExitOnOneOrSix: Boolean = false,
@@ -282,5 +287,6 @@ data class LobbyRulesDto(
     val sholoForcedCapture: Boolean = false,
     val sholoQuickRace: Boolean = false,
     val carromPreset: String = "CLASSIC",
-    val chessClockSeconds: Int = 600
+    val chessClockSeconds: Int = 600,
+    val ticTacToeVariant: String = "CLASSIC"
 )

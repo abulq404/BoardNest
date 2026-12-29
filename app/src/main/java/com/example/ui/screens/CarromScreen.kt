@@ -75,6 +75,7 @@ import com.example.games.carrom.CarromPlaybackEventType
 import com.example.games.carrom.CarromPreset
 import com.example.games.carrom.CarromShotFrame
 import com.example.games.carrom.CarromState
+import com.example.multiplayer.session.ConnectionStatus
 import com.example.ui.components.CountdownAvatarRing
 import com.example.ui.components.SettingsGearButton
 import com.example.ui.theme.BnBackground
@@ -132,6 +133,7 @@ fun CarromScreen(
     onExitZeroMove: () -> Unit,
     localSeatIndex: Int = 0,
     isMultiplayer: Boolean = false,
+    connectionStatus: ConnectionStatus? = null,
     multiplayerOverlayTop: (@Composable () -> Unit)? = null,
     onPlaybackFinished: () -> Unit = {},
     onPlayClink: (Float) -> Unit = {},
@@ -357,6 +359,10 @@ fun CarromScreen(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f).padding(start = 4.dp),
             )
+            if (isMultiplayer && connectionStatus != null) {
+                ConnectionStatusDot(status = connectionStatus)
+                Spacer(modifier = Modifier.width(6.dp))
+            }
             SettingsGearButton(
                 onClick = onOpenSettings,
                 visualSize = 40.dp,

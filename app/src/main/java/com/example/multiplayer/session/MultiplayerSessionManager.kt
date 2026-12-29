@@ -26,11 +26,15 @@ import com.example.games.ludo.LudoState
 import com.example.games.shologuti.SholoGutiEngine
 import com.example.games.shologuti.SholoGutiMove
 import com.example.games.shologuti.SholoGutiState
+import com.example.games.tictactoe.TicTacToeEngine
+import com.example.games.tictactoe.TicTacToeMove
+import com.example.games.tictactoe.TicTacToeState
 import com.example.multiplayer.protocol.AFK_TIMEOUT_THRESHOLD
 import com.example.multiplayer.protocol.AckPayload
 import com.example.multiplayer.protocol.AfkTakeoverPayload
 import com.example.multiplayer.protocol.CarromShootActionDto
 import com.example.multiplayer.protocol.ChessMoveActionDto
+import com.example.multiplayer.protocol.TicTacToeMoveActionDto
 import com.example.multiplayer.protocol.DiceCommitPayload
 import com.example.multiplayer.protocol.DiceRevealPayload
 import com.example.multiplayer.protocol.DotsEdgeActionDto
@@ -134,6 +138,9 @@ class MultiplayerSessionManager(
     private val _chessState = MutableStateFlow<ChessState?>(null)
     val chessState: StateFlow<ChessState?> = _chessState.asStateFlow()
 
+    private val _ticTacToeState = MutableStateFlow<TicTacToeState?>(null)
+    val ticTacToeState: StateFlow<TicTacToeState?> = _ticTacToeState.asStateFlow()
+
     private val _events = MutableSharedFlow<SessionEvent>(extraBufferCapacity = 16)
     val events: SharedFlow<SessionEvent> = _events.asSharedFlow()
 
@@ -142,6 +149,7 @@ class MultiplayerSessionManager(
     private val sholoEngine = SholoGutiEngine()
     private val carromEngine = CarromEngine()
     private val chessEngine = ChessEngine()
+    private val ticTacToeEngine = TicTacToeEngine()
 
     private val idempotency = IdempotencyCache(512)
     private val peerIdToEndpoint = ConcurrentHashMap<String, String>()
@@ -151,6 +159,9 @@ class MultiplayerSessionManager(
     private var transport: TransportLayer? = null
     private var transportJob: Job? = null
     private var scanTimeoutJob: Job? = null
+    private var connectTimeoutJob: Job? = null
+    private var pendingRollAckJob: Job? = null
+    private var ludoNoMovesSkipJob: Job? = null
     private var heartbeatJob: Job? = null
     private var turnTimerJob: Job? = null
     private var aiTurnJob: Job? = null
@@ -174,10 +185,14 @@ class MultiplayerSessionManager(
     private var lastKnownTurnSeq: Int = 0
     private var turnDeadlineEpochMs: Long = 0L
     private var lastPongFromHostMs: Long = 0L
+    private var guestZeroSinceMs: Long = 0L
+    private var guestZeroResyncSent: Boolean = false
+    private var ticTacToeNextFirstSeat: Int = 0
+    private var ticTacToeCumulativeScores: List<Int> = listOf(0, 0)
 
     fun maxSeatsFor(gameId: GameId, mode: MatchMode): Int = when {
         mode == MatchMode.BLUETOOTH -> 2
-        gameId == GameId.SHOLO_GUTI || gameId == GameId.CHESS -> 2
+        gameId == GameId.SHOLO_GUTI || gameId == GameId.CHESS || gameId == GameId.TIC_TAC_TOE -> 2
         else -> 4
     }
 
@@ -187,6 +202,7 @@ class MultiplayerSessionManager(
         GameId.SHOLO_GUTI -> 30
         GameId.CARROM -> 30
         GameId.CHESS -> _lobbyState.value.rules.chessClockSeconds
+        GameId.TIC_TAC_TOE -> TicTacToeEngine.TURN_DURATION_SECONDS
     }
 
     fun attachTransport(
@@ -478,6 +494,7 @@ class MultiplayerSessionManager(
             is LocalLanTransport -> t.connectDirect(cleanIp, port, fakeRoom.roomCode, fakeRoom.gameId)
             else -> t?.connectToRoom(fakeRoom, localProfile.displayName)
         }
+        startConnectTimeout("Could not reach $cleanIp on port $port. Retry or use Wi-Fi Direct.", ErrorAction.TRY_WIFI_DIRECT)
     }
 
     fun joinRoom(room: DiscoveredRoom) {
@@ -498,6 +515,8 @@ class MultiplayerSessionManager(
             )
         }
         t.connectToRoom(room, localProfile.displayName)
+        val fallbackAction = if (currentMode == MatchMode.SAME_WIFI) ErrorAction.TRY_WIFI_DIRECT else ErrorAction.RETRY
+        startConnectTimeout("Could not connect to ${room.hostName}. Check that Create Room is open.", fallbackAction)
     }
 
     fun connectPairedBluetoothDevice(device: PairedBluetoothDeviceInfo) {
@@ -527,12 +546,57 @@ class MultiplayerSessionManager(
                 )
             }
             t.connectToPairedDevice(device.address, device.name)
+            startConnectTimeout("Could not connect to ${device.name}. Ask them to tap Create Room first.", ErrorAction.RETRY)
         } else {
             joinRoom(room)
         }
     }
 
+    fun switchToWifiDirectOnly() {
+        val t = transport
+        if (t is CompositeWifiTransport) {
+            cancelConnectTimeout()
+            _nearbyState.update {
+                it.copy(
+                    phase = NearbyPhase.SCANNING,
+                    errorMessage = null,
+                    errorAction = ErrorAction.NONE,
+                    connectingRoom = null,
+                    rooms = it.rooms.filter { r -> r.transportType == TransportType.WIFI_STAR }
+                )
+            }
+            t.switchToWifiDirectOnly(currentGameId.name)
+        }
+    }
+
+    private fun startConnectTimeout(message: String, action: ErrorAction) {
+        connectTimeoutJob?.cancel()
+        if (!enableBackgroundTimers) return
+        connectTimeoutJob = scope.launch {
+            delay(6_000L)
+            if (_nearbyState.value.phase == NearbyPhase.CONNECTING) {
+                val target = _nearbyState.value.connectingRoom?.endpointId ?: hostEndpointId
+                transport?.cancelPendingConnection(target)
+                hostEndpointId = null
+                _nearbyState.update {
+                    it.copy(
+                        phase = NearbyPhase.ERROR,
+                        errorMessage = message,
+                        errorAction = action,
+                        connectingRoom = null
+                    )
+                }
+            }
+        }
+    }
+
+    private fun cancelConnectTimeout() {
+        connectTimeoutJob?.cancel()
+        connectTimeoutJob = null
+    }
+
     fun cancelConnecting() {
+        cancelConnectTimeout()
         val target = _nearbyState.value.connectingRoom?.endpointId ?: hostEndpointId
         transport?.cancelPendingConnection(target)
         hostEndpointId = null
@@ -674,6 +738,19 @@ class MultiplayerSessionManager(
                 _chessState.value = st
                 chessEngine.serialize(st) to chessEngine.stateChecksum(st)
             }
+            GameId.TIC_TAC_TOE -> {
+                val variant = TicTacToeEngine.parseVariant(ruleConfig.variantPreset)
+                val first = ticTacToeNextFirstSeat
+                val st = ticTacToeEngine.initialStateWithFirstSeat(
+                    seats = playerSeats,
+                    variant = variant,
+                    firstSeatIndex = first,
+                    scores = ticTacToeCumulativeScores
+                ).copy(turnDeadlineMs = deadline, timeRemainingSec = durationSec)
+                ticTacToeNextFirstSeat = 1 - first
+                _ticTacToeState.value = st
+                ticTacToeEngine.serialize(st) to ticTacToeEngine.stateChecksum(st)
+            }
         }
 
         _lobbyState.update { it.copy(seats = normalizedSeats) }
@@ -683,6 +760,7 @@ class MultiplayerSessionManager(
             roomCode = roomCode,
             localSeatIndex = 0,
             seats = normalizedSeats,
+            connectionStatus = ConnectionStatus.CONNECTED,
             verifiedRollsCount = 0,
             hasIntegrityMismatch = false
         )
@@ -734,6 +812,7 @@ class MultiplayerSessionManager(
         val st = _ludoState.value ?: return
         val localSeat = _overlayState.value.localSeatIndex
         if (st.currentSeatIndex != localSeat || st.phase != TurnPhase.WAITING_FOR_ROLL) return
+        if (!isHost && _overlayState.value.pendingRollAck) return
         val clientNonce = FairDiceProtocol.generateNonceHex(16)
         val payload = PlayerActionPayload(
             actionKind = "ROLL_REQUEST",
@@ -744,8 +823,54 @@ class MultiplayerSessionManager(
         if (isHost) {
             handleHostPlayerAction(localPeerId, UUID.randomUUID().toString(), payload, isLocal = true)
         } else {
+            _overlayState.update {
+                it.copy(pendingRollAck = true, connectionStatus = ConnectionStatus.SYNCING)
+            }
+            sendToHost(MessageType.PLAYER_ACTION, ProtocolCodec.encodePayload(payload))
+            pendingRollAckJob?.cancel()
+            if (enableBackgroundTimers) {
+                pendingRollAckJob = scope.launch {
+                    delay(3_000L)
+                    if (_overlayState.value.pendingRollAck) {
+                        _overlayState.update {
+                            it.copy(
+                                pendingRollAck = false,
+                                connectionStatus = ConnectionStatus.SYNCING,
+                                toastMessage = "Retrying sync..."
+                            )
+                        }
+                        retrySyncNow()
+                    }
+                }
+            }
+        }
+    }
+
+    fun submitTicTacToeMove(cellIndex: Int) {
+        val st = _ticTacToeState.value ?: return
+        val localSeat = _overlayState.value.localSeatIndex
+        if (st.currentSeatIndex != localSeat || st.phase == TurnPhase.FINISHED) return
+        val payload = PlayerActionPayload(
+            actionKind = "TTT_PLACE",
+            seatIndex = localSeat,
+            turnSeq = lastKnownTurnSeq,
+            actionJson = ProtocolCodec.encodePayload(TicTacToeMoveActionDto(cellIndex))
+        )
+        if (isHost) {
+            handleHostPlayerAction(localPeerId, UUID.randomUUID().toString(), payload, isLocal = true)
+        } else {
             sendToHost(MessageType.PLAYER_ACTION, ProtocolCodec.encodePayload(payload))
         }
+    }
+
+    /** Manually triggers an immediate resync request to the Host (safe to call from Retry button). */
+    fun retrySyncNow() {
+        if (isHost || hostEndpointId == null) return
+        _overlayState.update { it.copy(connectionStatus = ConnectionStatus.SYNCING) }
+        sendToHost(
+            MessageType.RECONNECT_REQ,
+            ProtocolCodec.encodePayload(ReconnectReqPayload(localPeerId, lastAppliedHostSeq, localProfile))
+        )
     }
 
     fun submitLudoTokenMove(tokenIndex: Int) {
@@ -936,6 +1061,11 @@ class MultiplayerSessionManager(
 
     fun detachTransport() {
         stopScanTimeout()
+        cancelConnectTimeout()
+        pendingRollAckJob?.cancel()
+        pendingRollAckJob = null
+        ludoNoMovesSkipJob?.cancel()
+        ludoNoMovesSkipJob = null
         heartbeatJob?.cancel()
         turnTimerJob?.cancel()
         aiTurnJob?.cancel()
@@ -949,6 +1079,10 @@ class MultiplayerSessionManager(
         hostEndpointId = null
         pendingHostDiceCommit = null
         lastReceivedDiceCommit = null
+        guestZeroSinceMs = 0L
+        guestZeroResyncSent = false
+        ticTacToeNextFirstSeat = 0
+        ticTacToeCumulativeScores = listOf(0, 0)
         peerIdToEndpoint.clear()
         endpointToPeerId.clear()
         lastPongMsByPeer.clear()
@@ -959,6 +1093,7 @@ class MultiplayerSessionManager(
         _sholoState.value = null
         _carromState.value = null
         _chessState.value = null
+        _ticTacToeState.value = null
     }
 
     // =========================================================================
@@ -994,6 +1129,7 @@ class MultiplayerSessionManager(
             is TransportEvent.ConnectionRequested -> Unit
             is TransportEvent.PeerConnected -> {
                 if (!isHost) {
+                    cancelConnectTimeout()
                     hostEndpointId = event.endpointId
                     lastPongFromHostMs = clockMs()
                     val hello = HelloPayload(
@@ -1011,8 +1147,10 @@ class MultiplayerSessionManager(
                     handlePeerDisconnectedAsHost(event.endpointId)
                 } else if (event.endpointId == hostEndpointId || endpointToPeerId[event.endpointId] == hostEndpointId) {
                     if (matchActive) {
+                        _overlayState.update { it.copy(connectionStatus = ConnectionStatus.DISCONNECTED) }
                         startReconnectCountdown()
                     } else {
+                        cancelConnectTimeout()
                         _lobbyState.update { it.copy(hostDisconnected = true) }
                         _events.tryEmit(SessionEvent.HostClosedRoom)
                     }
@@ -1020,6 +1158,7 @@ class MultiplayerSessionManager(
             }
             is TransportEvent.BytesReceived -> handleIncomingBytes(event.endpointId, event.bytes)
             is TransportEvent.Error -> {
+                cancelConnectTimeout()
                 _nearbyState.update {
                     it.copy(
                         phase = if (it.phase == NearbyPhase.CONNECTING || it.phase == NearbyPhase.SCANNING || it.phase == NearbyPhase.HOSTING) {
@@ -1088,11 +1227,16 @@ class MultiplayerSessionManager(
                 lastReceivedDiceCommit = commit
             }
             MessageType.DICE_REVEAL -> if (!isHost) {
+                pendingRollAckJob?.cancel()
                 val reveal = ProtocolCodec.decodePayload<DiceRevealPayload>(env.payloadJson) ?: return
+                _overlayState.update { it.copy(pendingRollAck = false, connectionStatus = ConnectionStatus.CONNECTED) }
                 verifyIncomingDiceReveal(reveal)
             }
             MessageType.STATE_SNAPSHOT -> if (!isHost) handleStateSnapshot(env)
-            MessageType.ACK -> Unit
+            MessageType.ACK -> if (!isHost) {
+                pendingRollAckJob?.cancel()
+                _overlayState.update { it.copy(pendingRollAck = false, connectionStatus = ConnectionStatus.CONNECTED) }
+            }
             MessageType.REJECT -> if (!isHost) handleReject(env)
             MessageType.PING -> handlePing(endpointId, env)
             MessageType.PONG -> handlePong(env.senderId)
@@ -1225,6 +1369,7 @@ class MultiplayerSessionManager(
             transport?.disconnectPeer(endpointId)
             return
         }
+        cancelConnectTimeout()
         hostEndpointId = endpointId
         roomId = welcome.roomId
         roomCode = welcome.roomCode
@@ -1301,8 +1446,15 @@ class MultiplayerSessionManager(
                 val st = runCatching { chessEngine.deserialize(start.initialStateJson) }.getOrNull() ?: return
                 _chessState.value = st
             }
+            GameId.TIC_TAC_TOE -> {
+                val st = runCatching { ticTacToeEngine.deserialize(start.initialStateJson) }.getOrNull() ?: return
+                _ticTacToeState.value = st.copy(turnDeadlineMs = start.turnDeadlineMs, timeRemainingSec = start.turnDurationSeconds)
+            }
         }
 
+        guestZeroSinceMs = 0L
+        guestZeroResyncSent = false
+        pendingRollAckJob?.cancel()
         _lobbyState.update { it.copy(seats = start.seats, localSeatIndex = mySeatIndex) }
         _overlayState.value = MultiplayerGameOverlayState(
             isActive = true,
@@ -1310,6 +1462,7 @@ class MultiplayerSessionManager(
             roomCode = roomCode,
             localSeatIndex = mySeatIndex,
             seats = start.seats,
+            connectionStatus = ConnectionStatus.CONNECTED,
             verifiedRollsCount = 0,
             hasIntegrityMismatch = false
         )
@@ -1384,6 +1537,7 @@ class MultiplayerSessionManager(
             GameId.SHOLO_GUTI -> applyHostSholoAction(senderId, senderSeat, actionId, payload, isLocal)
             GameId.CARROM -> applyHostCarromAction(senderId, senderSeat, actionId, payload, isLocal)
             GameId.CHESS -> applyHostChessAction(senderId, senderSeat, actionId, payload, isLocal)
+            GameId.TIC_TAC_TOE -> applyHostTicTacToeAction(senderId, senderSeat, actionId, payload, isLocal)
         }
     }
 
@@ -1487,6 +1641,8 @@ class MultiplayerSessionManager(
                 broadcastCurrentSnapshot()
                 if (result.newState.phase == TurnPhase.WAITING_FOR_ROLL) {
                     prepareAndSendDiceCommit(lastKnownTurnSeq, result.newState.currentSeatIndex)
+                } else if (result.newState.statusCode == "NO_MOVES") {
+                    scheduleHostLudoNoMovesSkip(lastKnownTurnSeq)
                 }
                 maybeTriggerHostAiTurn()
             }
@@ -1640,6 +1796,72 @@ class MultiplayerSessionManager(
         maybeTriggerHostAiTurn()
     }
 
+    private fun scheduleHostLudoNoMovesSkip(expectedTurnSeq: Int) {
+        ludoNoMovesSkipJob?.cancel()
+        ludoNoMovesSkipJob = scope.launch {
+            if (enableBackgroundTimers) delay(700L)
+            if (!isHost || !matchActive || currentGameId != GameId.LUDO) return@launch
+            if (lastKnownTurnSeq != expectedTurnSeq) return@launch
+            val st = _ludoState.value ?: return@launch
+            if (st.phase == TurnPhase.WAITING_FOR_MOVE && st.statusCode == "NO_MOVES") {
+                performHostLudoSkipTurn(st)
+            }
+        }
+    }
+
+    private fun performHostLudoSkipTurn(st: LudoState) {
+        val skipRes = ludoEngine.applyMove(st, st.currentSeatIndex, LudoMove.SkipTurn, null)
+        if (!skipRes.accepted) return
+        lastKnownTurnSeq++
+        val durationSec = turnDurationFor(GameId.LUDO)
+        val deadline = if (skipRes.newState.phase == TurnPhase.FINISHED) 0L else clockMs() + durationSec * 1000L
+        turnDeadlineEpochMs = deadline
+        _ludoState.value = skipRes.newState.copy(turnDeadlineMs = deadline, timeRemainingSec = durationSec)
+        broadcastCurrentSnapshot()
+        if (skipRes.newState.phase == TurnPhase.WAITING_FOR_ROLL) {
+            prepareAndSendDiceCommit(lastKnownTurnSeq, skipRes.newState.currentSeatIndex)
+        }
+        maybeTriggerHostAiTurn()
+    }
+
+    private fun applyHostTicTacToeAction(
+        senderId: String,
+        senderSeat: Int,
+        actionId: String,
+        payload: PlayerActionPayload,
+        isLocal: Boolean
+    ) {
+        val st = _ticTacToeState.value ?: return
+        if (st.phase == TurnPhase.FINISHED) {
+            if (!isLocal) sendRejectToPeer(senderId, actionId, RejectReason.GAME_ENDED, "Game ended")
+            return
+        }
+        if (st.currentSeatIndex != senderSeat) {
+            if (!isLocal) sendRejectToPeer(senderId, actionId, RejectReason.NOT_YOUR_TURN, "Not your turn")
+            return
+        }
+        val dto = ProtocolCodec.decodePayload<TicTacToeMoveActionDto>(payload.actionJson) ?: run {
+            if (!isLocal) sendRejectToPeer(senderId, actionId, RejectReason.INVALID_PAYLOAD, "Invalid move")
+            return
+        }
+        val result = ticTacToeEngine.applyMove(st, senderSeat, TicTacToeMove.PlaceMark(dto.cellIndex), null)
+        if (!result.accepted) {
+            if (!isLocal) sendRejectToPeer(senderId, actionId, RejectReason.ILLEGAL_MOVE, "Illegal move")
+            return
+        }
+        if (result.newState.phase == TurnPhase.FINISHED) {
+            ticTacToeCumulativeScores = result.newState.scores
+        }
+        lastKnownTurnSeq++
+        val durationSec = turnDurationFor(GameId.TIC_TAC_TOE)
+        val deadline = if (result.newState.phase == TurnPhase.FINISHED) 0L else clockMs() + durationSec * 1000L
+        turnDeadlineEpochMs = deadline
+        _ticTacToeState.value = result.newState.copy(turnDeadlineMs = deadline, timeRemainingSec = durationSec)
+        if (!isLocal) sendAck(senderId, actionId)
+        broadcastCurrentSnapshot()
+        maybeTriggerHostAiTurn()
+    }
+
     private fun prepareAndSendDiceCommit(turnSeq: Int, seatIndex: Int) {
         val pending = FairDiceProtocol.createCommit(
             turnSeq = turnSeq,
@@ -1742,12 +1964,30 @@ class MultiplayerSessionManager(
                 }
                 _chessState.value = st
             }
+            GameId.TIC_TAC_TOE -> {
+                val st = runCatching { ticTacToeEngine.deserialize(snap.stateJson) }.getOrNull() ?: return
+                if (snap.stateChecksum.isNotEmpty() && ticTacToeEngine.stateChecksum(st) != snap.stateChecksum) {
+                    sendToHost(
+                        MessageType.RECONNECT_REQ,
+                        ProtocolCodec.encodePayload(ReconnectReqPayload(localPeerId, lastAppliedHostSeq, localProfile))
+                    )
+                    return
+                }
+                _ticTacToeState.value = st.copy(turnDeadlineMs = snap.turnDeadlineMs, timeRemainingSec = snap.turnDurationSeconds)
+            }
         }
 
+        guestZeroSinceMs = 0L
+        guestZeroResyncSent = false
+        pendingRollAckJob?.cancel()
         _overlayState.update {
             it.copy(
                 localSeatIndex = mySeatIndex,
                 seats = snap.seats,
+                connectionStatus = ConnectionStatus.CONNECTED,
+                pendingRollAck = false,
+                guestWaitingForHost = false,
+                hostSyncDelayed = false,
                 reconnectingSecondsLeft = null,
                 verifiedRollsCount = maxOf(it.verifiedRollsCount, snap.verifiedRollsCount),
                 hasIntegrityMismatch = it.hasIntegrityMismatch || snap.hasIntegrityMismatch,
@@ -1758,10 +1998,15 @@ class MultiplayerSessionManager(
 
     private fun handleReject(env: MultiplayerEnvelope) {
         val reject = ProtocolCodec.decodePayload<RejectPayload>(env.payloadJson) ?: return
-        if (reject.reason != RejectReason.DUPLICATE) {
-            _overlayState.update {
-                it.copy(toastMessage = reject.message.ifBlank { "Move not accepted" })
-            }
+        pendingRollAckJob?.cancel()
+        _overlayState.update {
+            it.copy(
+                pendingRollAck = false,
+                connectionStatus = ConnectionStatus.CONNECTED,
+                toastMessage = if (reject.reason != RejectReason.DUPLICATE) {
+                    reject.message.ifBlank { "Move not accepted" }
+                } else it.toastMessage
+            )
         }
         if (reject.reason == RejectReason.STALE_SEQ || reject.reason == RejectReason.ILLEGAL_MOVE) {
             sendToHost(
@@ -1810,9 +2055,14 @@ class MultiplayerSessionManager(
         lastPongMsByPeer[senderId] = clockMs()
         if (!isHost) {
             lastPongFromHostMs = clockMs()
-            if (_overlayState.value.reconnectingSecondsLeft != null) {
+            if (_overlayState.value.reconnectingSecondsLeft != null || _overlayState.value.connectionStatus != ConnectionStatus.CONNECTED) {
                 reconnectCountdownJob?.cancel()
-                _overlayState.update { it.copy(reconnectingSecondsLeft = null) }
+                _overlayState.update {
+                    it.copy(
+                        reconnectingSecondsLeft = null,
+                        connectionStatus = ConnectionStatus.CONNECTED
+                    )
+                }
             }
         }
     }
@@ -1908,35 +2158,62 @@ class MultiplayerSessionManager(
         if (!enableBackgroundTimers) return
         turnTimerJob = scope.launch {
             while (isActive && matchActive) {
-                val now = clockMs()
-                val leftSec = if (turnDeadlineEpochMs > 0L) {
-                    ((turnDeadlineEpochMs - now + 999L) / 1000L).toInt().coerceAtLeast(0)
-                } else 0
+                try {
+                    val now = clockMs()
+                    val leftSec = if (turnDeadlineEpochMs > 0L) {
+                        ((turnDeadlineEpochMs - now + 999L) / 1000L).toInt().coerceAtLeast(0)
+                    } else 0
 
-                when (currentGameId) {
-                    GameId.DOTS_AND_BOXES -> _dotsState.update { it?.copy(timeRemainingSec = leftSec) }
-                    GameId.LUDO -> _ludoState.update { it?.copy(timeRemainingSec = leftSec) }
-                    GameId.SHOLO_GUTI -> _sholoState.update { it?.copy(timeRemainingSec = leftSec) }
-                    GameId.CARROM -> _carromState.update { it?.copy(timeRemainingSec = leftSec) }
-                    GameId.CHESS -> {
-                        val st = _chessState.value
-                        if (st != null && st.rules.isTimed && st.phase != TurnPhase.FINISHED) {
-                            val active = st.sideToMove
-                            val newW = if (active == ChessColor.WHITE) (st.whiteClockMs - 500L).coerceAtLeast(0L) else st.whiteClockMs
-                            val newB = if (active == ChessColor.BLACK) (st.blackClockMs - 500L).coerceAtLeast(0L) else st.blackClockMs
-                            val updated = st.copy(whiteClockMs = newW, blackClockMs = newB)
-                            _chessState.value = updated
-                            if (isHost && ((active == ChessColor.WHITE && newW <= 0L) || (active == ChessColor.BLACK && newB <= 0L))) {
-                                val res = chessEngine.applyMove(updated, active.seatIndex, ChessMove.Timeout, null)
-                                _chessState.value = res.newState
-                                broadcastCurrentSnapshot()
+                    when (currentGameId) {
+                        GameId.DOTS_AND_BOXES -> _dotsState.update { it?.copy(timeRemainingSec = leftSec) }
+                        GameId.LUDO -> _ludoState.update { it?.copy(timeRemainingSec = leftSec) }
+                        GameId.SHOLO_GUTI -> _sholoState.update { it?.copy(timeRemainingSec = leftSec) }
+                        GameId.CARROM -> _carromState.update { it?.copy(timeRemainingSec = leftSec) }
+                        GameId.TIC_TAC_TOE -> _ticTacToeState.update { it?.copy(timeRemainingSec = leftSec) }
+                        GameId.CHESS -> {
+                            val st = _chessState.value
+                            if (st != null && st.rules.isTimed && st.phase != TurnPhase.FINISHED) {
+                                val active = st.sideToMove
+                                val newW = if (active == ChessColor.WHITE) (st.whiteClockMs - 500L).coerceAtLeast(0L) else st.whiteClockMs
+                                val newB = if (active == ChessColor.BLACK) (st.blackClockMs - 500L).coerceAtLeast(0L) else st.blackClockMs
+                                val updated = st.copy(whiteClockMs = newW, blackClockMs = newB)
+                                _chessState.value = updated
+                                if (isHost && ((active == ChessColor.WHITE && newW <= 0L) || (active == ChessColor.BLACK && newB <= 0L))) {
+                                    val res = chessEngine.applyMove(updated, active.seatIndex, ChessMove.Timeout, null)
+                                    _chessState.value = res.newState
+                                    broadcastCurrentSnapshot()
+                                }
                             }
                         }
                     }
-                }
 
-                if (isHost && currentGameId != GameId.CHESS && turnDeadlineEpochMs > 0L && now >= turnDeadlineEpochMs) {
-                    handleHostTurnTimeout()
+                    if (currentGameId != GameId.CHESS && turnDeadlineEpochMs > 0L && now >= turnDeadlineEpochMs) {
+                        if (isHost) {
+                            handleHostTurnTimeout()
+                        } else {
+                            // Guest watchdog: never freeze silently at 0s!
+                            if (guestZeroSinceMs == 0L) {
+                                guestZeroSinceMs = now
+                                guestZeroResyncSent = false
+                                _overlayState.update { it.copy(guestWaitingForHost = true) }
+                            } else if (!guestZeroResyncSent && now - guestZeroSinceMs >= 2_500L) {
+                                guestZeroResyncSent = true
+                                _overlayState.update {
+                                    it.copy(
+                                        hostSyncDelayed = true,
+                                        connectionStatus = ConnectionStatus.SYNCING
+                                    )
+                                }
+                                retrySyncNow()
+                            }
+                        }
+                    } else if (!isHost && guestZeroSinceMs != 0L) {
+                        guestZeroSinceMs = 0L
+                        guestZeroResyncSent = false
+                        _overlayState.update { it.copy(guestWaitingForHost = false, hostSyncDelayed = false) }
+                    }
+                } catch (_: Exception) {
+                    // Never allow a transient tick failure to kill the turn timer loop permanently.
                 }
                 delay(500L)
             }
@@ -2010,9 +2287,15 @@ class MultiplayerSessionManager(
                     val payload = PlayerActionPayload("ROLL_REQUEST", seatIndex, lastKnownTurnSeq, clientNonceHex = FairDiceProtocol.generateNonceHex(8))
                     applyHostLudoAction(localPeerId, seatIndex, UUID.randomUUID().toString(), payload, isLocal = true)
                 } else if (st.phase == TurnPhase.WAITING_FOR_MOVE) {
-                    val move = ludoEngine.legalMoves(st, seatIndex).filterIsInstance<LudoMove.MoveToken>().firstOrNull() ?: return
-                    val payload = PlayerActionPayload("LUDO_MOVE", seatIndex, lastKnownTurnSeq, ProtocolCodec.encodePayload(LudoMoveActionDto(move.tokenIndex)))
-                    applyHostLudoAction(localPeerId, seatIndex, UUID.randomUUID().toString(), payload, isLocal = true)
+                    val legal = ludoEngine.legalMoves(st, seatIndex)
+                    val moveToken = legal.filterIsInstance<LudoMove.MoveToken>().firstOrNull()
+                    if (moveToken != null) {
+                        val payload = PlayerActionPayload("LUDO_MOVE", seatIndex, lastKnownTurnSeq, ProtocolCodec.encodePayload(LudoMoveActionDto(moveToken.tokenIndex)))
+                        applyHostLudoAction(localPeerId, seatIndex, UUID.randomUUID().toString(), payload, isLocal = true)
+                    } else if (st.statusCode == "NO_MOVES" || legal.any { it is LudoMove.SkipTurn }) {
+                        // Critical fix: never stall forever on NO_MOVES at 0s!
+                        performHostLudoSkipTurn(st)
+                    }
                 }
             }
             GameId.SHOLO_GUTI -> {
@@ -2050,6 +2333,23 @@ class MultiplayerSessionManager(
                 if (res.accepted) {
                     lastKnownTurnSeq++
                     _chessState.value = res.newState
+                    broadcastCurrentSnapshot()
+                    maybeTriggerHostAiTurn()
+                }
+            }
+            GameId.TIC_TAC_TOE -> {
+                val st = _ticTacToeState.value ?: return
+                if (st.phase == TurnPhase.FINISHED) return
+                val move = TicTacToeEngine.deterministicAutoMove(st) ?: return
+                val res = ticTacToeEngine.applyMove(st, seatIndex, move, null)
+                if (res.accepted) {
+                    if (res.newState.phase == TurnPhase.FINISHED) {
+                        ticTacToeCumulativeScores = res.newState.scores
+                    }
+                    lastKnownTurnSeq++
+                    val dur = turnDurationFor(GameId.TIC_TAC_TOE)
+                    turnDeadlineEpochMs = if (res.newState.phase == TurnPhase.FINISHED) 0L else clockMs() + dur * 1000L
+                    _ticTacToeState.value = res.newState.copy(turnDeadlineMs = turnDeadlineEpochMs, timeRemainingSec = dur)
                     broadcastCurrentSnapshot()
                     maybeTriggerHostAiTurn()
                 }
@@ -2114,6 +2414,10 @@ class MultiplayerSessionManager(
                 val st = _chessState.value ?: return null
                 Triple(chessEngine.serialize(st), chessEngine.stateChecksum(st), st.currentSeatIndex)
             }
+            GameId.TIC_TAC_TOE -> {
+                val st = _ticTacToeState.value ?: return null
+                Triple(ticTacToeEngine.serialize(st), ticTacToeEngine.stateChecksum(st), st.currentSeatIndex)
+            }
         }
         return StateSnapshotPayload(
             gameId = currentGameId.name,
@@ -2155,6 +2459,9 @@ class MultiplayerSessionManager(
             GameId.CHESS -> _chessState.update { st ->
                 st?.copy(seats = st.seats.map { if (it.seatIndex == seatIndex) it.copy(kind = kind, name = name) else it })
             }
+            GameId.TIC_TAC_TOE -> _ticTacToeState.update { st ->
+                st?.copy(seats = st.seats.map { if (it.seatIndex == seatIndex) it.copy(kind = kind, name = name) else it })
+            }
         }
     }
 
@@ -2164,6 +2471,7 @@ class MultiplayerSessionManager(
         GameId.SHOLO_GUTI -> _sholoState.value?.currentSeatIndex
         GameId.CARROM -> _carromState.value?.currentSeatIndex
         GameId.CHESS -> _chessState.value?.currentSeatIndex
+        GameId.TIC_TAC_TOE -> _ticTacToeState.value?.currentSeatIndex
     }
 
     private fun computeCanStart(seats: List<LobbySeatDto>): Boolean {
@@ -2199,7 +2507,11 @@ class MultiplayerSessionManager(
         }
         return RuleConfig(
             dotsGridSize = rules.dotsBoardSize.coerceIn(4, 6),
-            variantPreset = if (gameId == GameId.CARROM) rules.carromPreset else "CLASSIC",
+            variantPreset = when (gameId) {
+                GameId.CARROM -> rules.carromPreset
+                GameId.TIC_TAC_TOE -> rules.ticTacToeVariant
+                else -> "CLASSIC"
+            },
             timerSeconds = if (gameId == GameId.CHESS) rules.chessClockSeconds else 600,
             flags = flags
         )

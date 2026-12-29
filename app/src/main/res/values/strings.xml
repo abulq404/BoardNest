@@ -327,4 +327,28 @@
     <string name="nearby_bt_host_tip">Keep this screen open — waiting for opponent</string>
     <string name="nearby_wifi_helps_note">Wi-Fi helps faster pairing</string>
     <string name="nearby_wifi_direct_tip">Works with or without a router — no internet needed</string>
+    <string name="nearby_use_wifi_direct">Use Wi-Fi Direct</string>
+    <string name="mp_sync_delayed">Sync delayed</string>
+    <string name="mp_retrying_sync">Retrying sync…</string>
+    <string name="mp_leave">Leave</string>
+
+    <!-- Tic-Tac-Toe -->
+    <string name="game_tic_tac_toe">Tic-Tac-Toe</string>
+    <string name="desc_tic_tac_toe">Three in a row</string>
+    <string name="ttt_variant_classic">Classic</string>
+    <string name="ttt_variant_twist">Twist</string>
+    <string name="ttt_variant_hint">Classic allows draws; Twist fades your oldest mark after 3</string>
+    <string name="ttt_status_draw">Draw</string>
+    <string name="ttt_status_wins">%1$s wins</string>
+    <string name="ttt_your_turn">Your turn</string>
+    <string name="ttt_turn_of">%1$s\'s turn</string>
+    <string name="ttt_twist_oldest_fades">Faded mark clears on your move</string>
+    <string name="ttt_seconds_left">%1$ds left</string>
+    <string name="ttt_stat_moves">Moves</string>
+    <string name="ttt_stat_score">Score</string>
+    <string name="ttt_rules_title">Tic-Tac-Toe rules</string>
+    <string name="ttt_rules_1">Place three marks in a row horizontally, vertically, or diagonally to win.</string>
+    <string name="ttt_rules_2">Classic mode fills up to nine cells and ends in a draw if no one lines up three.</string>
+    <string name="ttt_rules_3">Twist mode allows at most three marks per player. Placing a fourth vanishes your oldest mark before checking for a win.</string>
+    <string name="ttt_rules_4">Each turn has a 15-second timer. First mover alternates on every rematch.</string>
 </resources>

@@ -5,6 +5,7 @@ import com.example.ai.ChessAi
 import com.example.ai.DotsAndBoxesAi
 import com.example.ai.LudoAi
 import com.example.ai.SholoGutiAi
+import com.example.ai.TicTacToeAi
 import com.example.core.engine.Difficulty
 import com.example.core.engine.GameId
 import com.example.core.engine.GameOutcome
@@ -37,6 +38,10 @@ import com.example.games.shologuti.SholoGutiEngine
 import com.example.games.shologuti.SholoGutiHitTester
 import com.example.games.shologuti.SholoGutiMove
 import com.example.games.shologuti.SholoGutiState
+import com.example.games.tictactoe.TicTacToeEngine
+import com.example.games.tictactoe.TicTacToeMove
+import com.example.games.tictactoe.TicTacToeState
+import com.example.games.tictactoe.TicTacToeVariant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -68,6 +73,9 @@ class GameSessionController(
     val chessEngine = ChessEngine()
     private val chessAi = ChessAi(chessEngine)
 
+    val ticTacToeEngine = TicTacToeEngine()
+    private val ticTacToeAi = TicTacToeAi(ticTacToeEngine)
+
     private val _activeGameId = MutableStateFlow<GameId?>(null)
     val activeGameId: StateFlow<GameId?> = _activeGameId.asStateFlow()
 
@@ -85,6 +93,12 @@ class GameSessionController(
 
     private val _chessSession = MutableStateFlow(ChessSessionUiState())
     val chessSession: StateFlow<ChessSessionUiState> = _chessSession.asStateFlow()
+
+    private val _ticTacToeSession = MutableStateFlow(TicTacToeSessionUiState())
+    val ticTacToeSession: StateFlow<TicTacToeSessionUiState> = _ticTacToeSession.asStateFlow()
+
+    private var ticTacToeNextFirstSeat: Int = 0
+    private var ticTacToeCumulativeScores: List<Int> = listOf(0, 0)
 
     private val _lastResult = MutableStateFlow<ActiveResultSummary?>(null)
     val lastResult: StateFlow<ActiveResultSummary?> = _lastResult.asStateFlow()
@@ -114,6 +128,7 @@ class GameSessionController(
         const val DOTS_TURN_SECONDS = 20
         const val SHOLO_TURN_SECONDS = 30
         const val CARROM_TURN_SECONDS = 30
+        const val TTT_TURN_SECONDS = TicTacToeEngine.TURN_DURATION_SECONDS
         const val AUTO_MOVE_TOAST_MS = 1600L
         const val TOAST_TIME_UP = "TIME_UP_AUTO_MOVE"
         const val TIMER_TICK_MS = 200L
@@ -163,6 +178,12 @@ class GameSessionController(
                 state = _carromSession.value.state?.copy(turnDeadlineMs = 0L, timeRemainingSec = 0),
             )
             GameId.CHESS -> Unit
+            GameId.TIC_TAC_TOE -> _ticTacToeSession.value = _ticTacToeSession.value.copy(
+                turnTimeRemainingSec = 0,
+                turnTimeTotalSec = 0,
+                turnDeadlineMs = 0L,
+                state = _ticTacToeSession.value.state?.copy(turnDeadlineMs = 0L, timeRemainingSec = 0),
+            )
             else -> Unit
         }
     }
@@ -175,6 +196,7 @@ class GameSessionController(
             GameId.SHOLO_GUTI -> _sholoSession.value = _sholoSession.value.copy(toastMessageKey = TOAST_TIME_UP)
             GameId.CARROM -> _carromSession.value = _carromSession.value.copy(toastMessageKey = TOAST_TIME_UP)
             GameId.CHESS -> _chessSession.value = _chessSession.value.copy(toastMessageKey = TOAST_TIME_UP)
+            GameId.TIC_TAC_TOE -> _ticTacToeSession.value = _ticTacToeSession.value.copy(toastMessageKey = TOAST_TIME_UP)
             else -> Unit
         }
         toastJob = scope.launch {
@@ -194,6 +216,9 @@ class GameSessionController(
                 }
                 GameId.CHESS -> if (_chessSession.value.toastMessageKey == TOAST_TIME_UP) {
                     _chessSession.value = _chessSession.value.copy(toastMessageKey = null)
+                }
+                GameId.TIC_TAC_TOE -> if (_ticTacToeSession.value.toastMessageKey == TOAST_TIME_UP) {
+                    _ticTacToeSession.value = _ticTacToeSession.value.copy(toastMessageKey = null)
                 }
                 else -> Unit
             }
@@ -283,6 +308,16 @@ class GameSessionController(
                     state = cur.state?.copy(turnDeadlineMs = deadlineMs, timeRemainingSec = remainingSec),
                 )
             }
+            GameId.TIC_TAC_TOE -> {
+                val cur = _ticTacToeSession.value
+                if (cur.seq != expectedSeq || cur.outcome != null) return
+                _ticTacToeSession.value = cur.copy(
+                    turnTimeRemainingSec = remainingSec,
+                    turnTimeTotalSec = totalSec,
+                    turnDeadlineMs = deadlineMs,
+                    state = cur.state?.copy(turnDeadlineMs = deadlineMs, timeRemainingSec = remainingSec),
+                )
+            }
             else -> Unit
         }
     }
@@ -320,6 +355,15 @@ class GameSessionController(
             }
             GameId.CARROM -> {
                 val cur = _carromSession.value
+                if (cur.outcome == null && cur.turnDeadlineMs > 0L && cur.turnTimeTotalSec > 0) {
+                    pausedTimerGameId = gameId
+                    pausedTimerSeq = cur.seq
+                    pausedTimerTotalSec = cur.turnTimeTotalSec
+                    pausedTimerRemainingMs = (cur.turnDeadlineMs - now).coerceAtLeast(1000L)
+                }
+            }
+            GameId.TIC_TAC_TOE -> {
+                val cur = _ticTacToeSession.value
                 if (cur.outcome == null && cur.turnDeadlineMs > 0L && cur.turnTimeTotalSec > 0) {
                     pausedTimerGameId = gameId
                     pausedTimerSeq = cur.seq
@@ -401,6 +445,19 @@ class GameSessionController(
                     startChessClockIfNeeded()
                 }
             }
+            GameId.TIC_TAC_TOE -> {
+                val cur = _ticTacToeSession.value
+                val s = cur.state ?: return
+                if (cur.outcome != null) return
+                val seat = s.seats.getOrNull(s.currentSeatIndex) ?: return
+                if (seat.kind == SeatKind.COMPUTER) {
+                    scheduleTicTacToeAiIfNeeded()
+                } else if (shouldRestore && cur.seq == pausedTimerSeq) {
+                    startTurnTimer(gameId, cur.seq, pausedTimerTotalSec, pausedTimerRemainingMs)
+                } else {
+                    startTurnTimer(gameId, cur.seq, TTT_TURN_SECONDS)
+                }
+            }
             else -> Unit
         }
     }
@@ -480,6 +537,18 @@ class GameSessionController(
                 showAutoMoveToast(GameId.CARROM)
                 true
             }
+            GameId.TIC_TAC_TOE -> {
+                val cur = _ticTacToeSession.value
+                val s = cur.state ?: return false
+                if (cur.seq != expectedSeq || cur.outcome != null || cur.isAiThinking) return false
+                val seat = s.seats.getOrNull(s.currentSeatIndex) ?: return false
+                if (seat.kind != SeatKind.HUMAN) return false
+                val move = TicTacToeEngine.deterministicAutoMove(s) ?: return false
+                feedback.playBlockedTick()
+                commitTicTacToeMove(seat.seatIndex, move, now)
+                showAutoMoveToast(GameId.TIC_TAC_TOE)
+                true
+            }
             else -> false
         }
     }
@@ -497,6 +566,7 @@ class GameSessionController(
             GameId.SHOLO_GUTI -> startNewSholoMatch(seats, mode, difficulty, rules)
             GameId.CARROM -> startNewCarromMatch(seats, mode, difficulty, rules)
             GameId.CHESS -> startNewChessMatch(seats, mode, difficulty, rules)
+            GameId.TIC_TAC_TOE -> startNewTicTacToeMatch(seats, mode, difficulty, rules, isRematch = false)
         }
     }
 
@@ -515,6 +585,7 @@ class GameSessionController(
         _activeGameId.value = GameId.DOTS_AND_BOXES
         _ludoSession.value = LudoSessionUiState()
         _sholoSession.value = SholoSessionUiState()
+        _ticTacToeSession.value = TicTacToeSessionUiState()
         _lastResult.value = null
         val initial = dotsEngine.initialState(seats, rules, clockMs())
         _session.value = DotsSessionUiState(
@@ -543,6 +614,7 @@ class GameSessionController(
         _activeGameId.value = GameId.LUDO
         _session.value = DotsSessionUiState()
         _sholoSession.value = SholoSessionUiState()
+        _ticTacToeSession.value = TicTacToeSessionUiState()
         _lastResult.value = null
         val initial = ludoEngine.initialState(seats, rules, clockMs())
         _ludoSession.value = LudoSessionUiState(
@@ -572,6 +644,7 @@ class GameSessionController(
         _activeGameId.value = GameId.SHOLO_GUTI
         _session.value = DotsSessionUiState()
         _ludoSession.value = LudoSessionUiState()
+        _ticTacToeSession.value = TicTacToeSessionUiState()
         _lastResult.value = null
         val initial = sholoEngine.initialState(seats, rules, clockMs())
         _sholoSession.value = SholoSessionUiState(
@@ -603,6 +676,7 @@ class GameSessionController(
         _ludoSession.value = LudoSessionUiState()
         _sholoSession.value = SholoSessionUiState()
         _chessSession.value = ChessSessionUiState()
+        _ticTacToeSession.value = TicTacToeSessionUiState()
         _lastResult.value = null
         val initial = carromEngine.initialState(seats, rules, clockMs())
         _carromSession.value = CarromSessionUiState(
@@ -635,6 +709,7 @@ class GameSessionController(
         _ludoSession.value = LudoSessionUiState()
         _sholoSession.value = SholoSessionUiState()
         _carromSession.value = CarromSessionUiState()
+        _ticTacToeSession.value = TicTacToeSessionUiState()
         _lastResult.value = null
         val initial = chessEngine.initialState(seats, rules, clockMs())
         _chessSession.value = ChessSessionUiState(
@@ -647,6 +722,60 @@ class GameSessionController(
         )
         scope.launch { repository.clearSavedMatch() }
         scheduleChessAiOrClock()
+    }
+
+    fun startNewTicTacToeMatch(
+        seats: List<PlayerSeat>,
+        mode: MatchMode,
+        difficulty: Difficulty,
+        rules: RuleConfig,
+        isRematch: Boolean = false,
+    ) {
+        cancelJobs()
+        toastJob?.cancel()
+        clearPausedTimer()
+        isPaused = false
+        skipAutoSaveOnExit = false
+        lastAcceptedMoveAtMs = 0L
+        _activeGameId.value = GameId.TIC_TAC_TOE
+        _session.value = DotsSessionUiState()
+        _ludoSession.value = LudoSessionUiState()
+        _sholoSession.value = SholoSessionUiState()
+        _carromSession.value = CarromSessionUiState()
+        _chessSession.value = ChessSessionUiState()
+        _lastResult.value = null
+
+        val safeSeats = seats.take(2)
+        val firstSeat: Int
+        val carryScores: List<Int>
+        if (isRematch) {
+            firstSeat = ticTacToeNextFirstSeat
+            carryScores = ticTacToeCumulativeScores
+        } else {
+            firstSeat = 0
+            carryScores = listOf(0, 0)
+            ticTacToeCumulativeScores = listOf(0, 0)
+        }
+        ticTacToeNextFirstSeat = 1 - firstSeat
+
+        val variant = TicTacToeEngine.parseVariant(rules.variantPreset)
+        val initial = ticTacToeEngine.initialStateWithFirstSeat(
+            seats = safeSeats,
+            variant = variant,
+            firstSeatIndex = firstSeat,
+            scores = carryScores,
+        )
+        _ticTacToeSession.value = TicTacToeSessionUiState(
+            state = initial,
+            mode = mode,
+            difficulty = difficulty,
+            rules = rules,
+            turnTimeRemainingSec = TTT_TURN_SECONDS,
+            turnTimeTotalSec = TTT_TURN_SECONDS,
+            seq = 0L,
+        )
+        scope.launch { repository.clearSavedMatch() }
+        scheduleTicTacToeAiOrTimer()
     }
 
     fun resumeFromSnapshot(snapshot: GameSnapshot): GameId? {
@@ -758,6 +887,30 @@ class GameSessionController(
                 if (outcome == null) scheduleChessAiOrClock()
                 GameId.CHESS
             }
+            GameId.TIC_TAC_TOE -> {
+                val restored = runCatching { ticTacToeEngine.deserialize(snapshot.serializedState) }.getOrNull() ?: return null
+                val outcome = ticTacToeEngine.isTerminal(restored)
+                _activeGameId.value = GameId.TIC_TAC_TOE
+                _session.value = DotsSessionUiState()
+                _ludoSession.value = LudoSessionUiState()
+                _sholoSession.value = SholoSessionUiState()
+                _carromSession.value = CarromSessionUiState()
+                _chessSession.value = ChessSessionUiState()
+                ticTacToeCumulativeScores = listOf(restored.scores.getOrElse(0) { 0 }, restored.scores.getOrElse(1) { 0 })
+                ticTacToeNextFirstSeat = 1 - restored.firstSeatIndex
+                _ticTacToeSession.value = TicTacToeSessionUiState(
+                    state = restored,
+                    mode = snapshot.mode,
+                    difficulty = snapshot.difficulty,
+                    rules = snapshot.rules,
+                    outcome = outcome,
+                    turnTimeRemainingSec = TTT_TURN_SECONDS,
+                    turnTimeTotalSec = TTT_TURN_SECONDS,
+                    seq = snapshot.seq,
+                )
+                if (outcome == null) scheduleTicTacToeAiOrTimer()
+                GameId.TIC_TAC_TOE
+            }
         }
     }
 
@@ -791,6 +944,12 @@ class GameSessionController(
             val s = c.state ?: return null
             startNewChessMatch(s.seats, c.mode, c.difficulty, c.rules)
             GameId.CHESS
+        }
+        GameId.TIC_TAC_TOE -> {
+            val c = _ticTacToeSession.value
+            val s = c.state ?: return null
+            startNewTicTacToeMatch(s.seats, c.mode, c.difficulty, c.rules, isRematch = true)
+            GameId.TIC_TAC_TOE
         }
         null -> null
     }
@@ -1814,6 +1973,125 @@ class GameSessionController(
     }
 
     // -------------------------------------------------------------------------
+    // Tic-Tac-Toe input & AI loop
+    // -------------------------------------------------------------------------
+    fun onHumanTicTacToeCellTap(cellIndex: Int, nowMs: Long = clockMs()): Boolean {
+        val current = _ticTacToeSession.value
+        val state = current.state ?: return false
+        if (isSuspended || current.outcome != null || current.isAiThinking) return false
+        if (nowMs - lastAcceptedMoveAtMs < POST_MOVE_DEBOUNCE_MS) return false
+        val seat = state.seats.getOrNull(state.currentSeatIndex) ?: return false
+        if (seat.kind != SeatKind.HUMAN) return false
+        return commitTicTacToeMove(seat.seatIndex, TicTacToeMove.PlaceMark(cellIndex), nowMs)
+    }
+
+    private fun commitTicTacToeMove(seatIndex: Int, move: TicTacToeMove, nowMs: Long = clockMs()): Boolean {
+        val current = _ticTacToeSession.value
+        val state = current.state ?: return false
+        val result = ticTacToeEngine.applyMove(state, seatIndex, move)
+        if (!result.accepted) return false
+
+        lastAcceptedMoveAtMs = nowMs
+        val newState = result.newState
+        val outcome = ticTacToeEngine.isTerminal(newState)
+        val nextSeq = current.seq + 1
+        when {
+            outcome != null -> feedback.playWin()
+            else -> feedback.playMove()
+        }
+        _ticTacToeSession.value = current.copy(
+            state = newState.copy(turnDeadlineMs = 0L, timeRemainingSec = 0),
+            outcome = outcome,
+            isAiThinking = false,
+            turnTimeRemainingSec = 0,
+            turnTimeTotalSec = 0,
+            turnDeadlineMs = 0L,
+            seq = nextSeq,
+        )
+        timerJob?.cancel()
+        clearPausedTimer()
+
+        if (outcome != null) {
+            skipAutoSaveOnExit = true
+            ticTacToeCumulativeScores = listOf(newState.scores.getOrElse(0) { 0 }, newState.scores.getOrElse(1) { 0 })
+            val humanSeat = newState.seats.indexOfFirst { it.kind == SeatKind.HUMAN }
+            val winnerSeat = outcome.winnerSeats.firstOrNull()?.let { newState.seats.getOrNull(it) }
+            val humanWon = !outcome.isDraw && humanSeat in outcome.winnerSeats
+            val humanScore = if (humanSeat >= 0) newState.scores.getOrElse(humanSeat) { 0 } else 0
+            val topScore = newState.scores.maxOrNull() ?: 0
+            _lastResult.value = ActiveResultSummary(
+                gameId = GameId.TIC_TAC_TOE,
+                outcome = outcome,
+                turns = newState.turnNumber - 1,
+                winnerName = winnerSeat?.name ?: "",
+                winnerColorIndex = winnerSeat?.colorIndex ?: 0,
+                winnerSeatIndex = winnerSeat?.seatIndex ?: -1,
+                humanWon = humanWon,
+                primaryStatLabelKey = "score",
+                primaryStatValue = humanScore.toString(),
+                secondaryStatLabelKey = "turns",
+                secondaryStatValue = (newState.turnNumber - 1).toString(),
+                boardLabel = if (newState.variant == TicTacToeVariant.TWIST) "Twist" else "Classic",
+            )
+            scope.launch {
+                repository.clearSavedMatch()
+                repository.appendMatchRecord(
+                    MatchRecord(
+                        id = clockMs(),
+                        gameId = GameId.TIC_TAC_TOE,
+                        mode = current.mode,
+                        wonByHuman = humanWon,
+                        isDraw = outcome.isDraw,
+                        humanScore = humanScore,
+                        topScore = topScore,
+                        turns = newState.turnNumber - 1,
+                        boardSize = TicTacToeEngine.BOARD_SIZE,
+                        finishedAtEpochMs = clockMs(),
+                    )
+                )
+            }
+        } else {
+            persistTicTacToeSnapshot(newState, current.mode, current.difficulty, current.rules, nextSeq)
+            scheduleTicTacToeAiOrTimer()
+        }
+        return true
+    }
+
+    private fun scheduleTicTacToeAiOrTimer() {
+        val current = _ticTacToeSession.value
+        val state = current.state ?: return
+        if (isSuspended || current.outcome != null) return
+        val seat = state.seats.getOrNull(state.currentSeatIndex) ?: return
+        if (seat.kind == SeatKind.COMPUTER) {
+            cancelAndClearTimerDisplay(GameId.TIC_TAC_TOE)
+            scheduleTicTacToeAiIfNeeded()
+        } else {
+            startTurnTimer(GameId.TIC_TAC_TOE, current.seq, TTT_TURN_SECONDS)
+        }
+    }
+
+    private fun scheduleTicTacToeAiIfNeeded() {
+        val current = _ticTacToeSession.value
+        val state = current.state ?: return
+        if (isSuspended || current.outcome != null) return
+        val seat = state.seats.getOrNull(state.currentSeatIndex) ?: return
+        if (seat.kind != SeatKind.COMPUTER) return
+        aiJob?.cancel()
+        aiJob = scope.launch {
+            _ticTacToeSession.value = _ticTacToeSession.value.copy(isAiThinking = true)
+            delay(320L)
+            val chosen = withContext(Dispatchers.Default) {
+                ticTacToeAi.chooseMove(state, seat.seatIndex, current.difficulty)
+            }
+            if (!isSuspended && chosen != null) {
+                commitTicTacToeMove(seat.seatIndex, chosen)
+            } else {
+                _ticTacToeSession.value = _ticTacToeSession.value.copy(isAiThinking = false)
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
     // Shared Undo / Pause / Save / Exit
     // -------------------------------------------------------------------------
     fun undoMove() {
@@ -1889,6 +2167,7 @@ class GameSessionController(
             _sholoSession.value = _sholoSession.value.copy(isAiThinking = false, isAnimatingJump = false)
             _carromSession.value = _carromSession.value.copy(isAiThinking = false, isAnimatingShot = false, activePlayback = null, lockedShooterSeat = null, aiAimPreview = null)
             _chessSession.value = _chessSession.value.copy(isAiThinking = false)
+            _ticTacToeSession.value = _ticTacToeSession.value.copy(isAiThinking = false)
             saveNowIfEligible()
         } else {
             skipAutoSaveOnExit = false
@@ -1912,6 +2191,7 @@ class GameSessionController(
         _sholoSession.value = _sholoSession.value.copy(isAiThinking = false, isAnimatingJump = false)
         _carromSession.value = _carromSession.value.copy(isAiThinking = false, isAnimatingShot = false, activePlayback = null, lockedShooterSeat = null, aiAimPreview = null)
         _chessSession.value = _chessSession.value.copy(isAiThinking = false)
+        _ticTacToeSession.value = _ticTacToeSession.value.copy(isAiThinking = false)
     }
 
     fun onAppForegrounded() {
@@ -1949,6 +2229,11 @@ class GameSessionController(
                 val c = _chessSession.value
                 val s = c.state ?: return
                 if (c.outcome == null && s.turnNumber > 1) persistChessSnapshot(s, c.mode, c.difficulty, c.rules, c.seq)
+            }
+            GameId.TIC_TAC_TOE -> {
+                val c = _ticTacToeSession.value
+                val s = c.state ?: return
+                if (c.outcome == null && s.turnNumber > 1) persistTicTacToeSnapshot(s, c.mode, c.difficulty, c.rules, c.seq)
             }
             null -> Unit
         }
@@ -1998,6 +2283,14 @@ class GameSessionController(
                     saved = true
                 }
             }
+            GameId.TIC_TAC_TOE -> {
+                val c = _ticTacToeSession.value
+                val s = c.state
+                if (s != null && c.outcome == null && s.turnNumber > 1) {
+                    persistTicTacToeSnapshot(s, c.mode, c.difficulty, c.rules, c.seq)
+                    saved = true
+                }
+            }
             null -> Unit
         }
         if (!saved) {
@@ -2018,6 +2311,7 @@ class GameSessionController(
         _sholoSession.value = SholoSessionUiState()
         _carromSession.value = CarromSessionUiState()
         _chessSession.value = ChessSessionUiState()
+        _ticTacToeSession.value = TicTacToeSessionUiState()
         _lastResult.value = null
         scope.launch { repository.clearSavedMatch() }
     }
@@ -2034,6 +2328,7 @@ class GameSessionController(
         _sholoSession.value = SholoSessionUiState()
         _carromSession.value = CarromSessionUiState()
         _chessSession.value = ChessSessionUiState()
+        _ticTacToeSession.value = TicTacToeSessionUiState()
     }
 
     private fun persistDotsSnapshot(state: DotsState, mode: MatchMode, difficulty: Difficulty, rules: RuleConfig, seq: Long) {
@@ -2124,6 +2419,25 @@ class GameSessionController(
                     rules = rules,
                     serializedState = chessEngine.serialize(state),
                     checksum = chessEngine.stateChecksum(state),
+                    savedAtEpochMs = System.currentTimeMillis(),
+                    seq = seq,
+                )
+            )
+        }
+    }
+
+    private fun persistTicTacToeSnapshot(state: TicTacToeState, mode: MatchMode, difficulty: Difficulty, rules: RuleConfig, seq: Long) {
+        if (skipAutoSaveOnExit || state.turnNumber <= 1) return
+        scope.launch {
+            repository.saveMatchSnapshot(
+                GameSnapshot(
+                    gameId = GameId.TIC_TAC_TOE,
+                    mode = mode,
+                    difficulty = difficulty,
+                    seats = state.seats,
+                    rules = rules,
+                    serializedState = ticTacToeEngine.serialize(state),
+                    checksum = ticTacToeEngine.stateChecksum(state),
                     savedAtEpochMs = System.currentTimeMillis(),
                     seq = seq,
                 )

@@ -78,6 +78,7 @@ import com.example.games.dots.DotsHitTester
 import com.example.games.dots.DotsState
 import com.example.games.dots.EdgeOrientation
 import com.example.games.dots.HitTestResult
+import com.example.multiplayer.session.ConnectionStatus
 import com.example.ui.components.CountdownAvatarRing
 import com.example.ui.components.SettingsGearButton
 import com.example.ui.components.TurnToastPill
@@ -114,6 +115,7 @@ fun DotsAndBoxesScreen(
     onExitZeroMove: () -> Unit,
     localSeatIndex: Int = 0,
     isMultiplayer: Boolean = false,
+    connectionStatus: ConnectionStatus? = null,
     multiplayerOverlayTop: (@Composable () -> Unit)? = null,
     onOpenSettings: () -> Unit = {},
 ) {
@@ -196,6 +198,9 @@ fun DotsAndBoxesScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
+                    if (isMultiplayer && connectionStatus != null) {
+                        ConnectionStatusDot(status = connectionStatus)
+                    }
                     SettingsGearButton(
                         onClick = onOpenSettings,
                         visualSize = 40.dp,

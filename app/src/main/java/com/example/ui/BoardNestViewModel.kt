@@ -12,6 +12,7 @@ import com.example.app.session.DotsSessionUiState
 import com.example.app.session.GameSessionController
 import com.example.app.session.LudoSessionUiState
 import com.example.app.session.SholoSessionUiState
+import com.example.app.session.TicTacToeSessionUiState
 import com.example.core.engine.Difficulty
 import com.example.core.engine.GameId
 import com.example.core.engine.GameSnapshot
@@ -36,12 +37,14 @@ import com.example.games.ludo.LudoRules
 import com.example.games.shologuti.SholoGutiEngine
 import com.example.games.shologuti.SholoGutiMove
 import com.example.games.shologuti.SholoGutiRules
+import com.example.games.tictactoe.TicTacToeEngine
 import com.example.multiplayer.protocol.LobbyRulesDto
 import com.example.multiplayer.protocol.PeerProfileDto
 import com.example.multiplayer.protocol.ProfileValidator
 import com.example.multiplayer.protocol.TransportType
 import com.example.multiplayer.session.LobbyUiState
 import com.example.multiplayer.session.MultiplayerGameOverlayState
+import com.example.multiplayer.session.MultiplayerSessionHolder
 import com.example.multiplayer.session.MultiplayerSessionManager
 import com.example.multiplayer.session.NearbyTab
 import com.example.multiplayer.session.NearbyUiState
@@ -81,6 +84,7 @@ data class SetupUiState(
     val sholoQuickRace8: Boolean = false,
     val carromPreset: String = "CLASSIC",
     val chessClockSeconds: Int = 600,
+    val ticTacToeVariant: String = "CLASSIC",
     val seats: List<PlayerSeat> = listOf(
         PlayerSeat(0, "Player 1", SeatKind.HUMAN, colorIndex = 0, isHost = true, isReady = true),
         PlayerSeat(1, "Player 2", SeatKind.COMPUTER, colorIndex = 1, isHost = false, isReady = true),
@@ -127,7 +131,11 @@ data class SetupUiState(
         )
         return RuleConfig(
             dotsGridSize = dotsGridSize,
-            variantPreset = if (selectedGame == GameId.CARROM) carromPreset else variantPreset,
+            variantPreset = when (selectedGame) {
+                GameId.CARROM -> carromPreset
+                GameId.TIC_TAC_TOE -> ticTacToeVariant
+                else -> variantPreset
+            },
             timerSeconds = if (selectedGame == GameId.CHESS) chessClockSeconds else 600,
             flags = flags,
         )
@@ -139,12 +147,13 @@ class BoardNestViewModel(application: Application) : AndroidViewModel(applicatio
     private val avatarStore = ProfileAvatarStore(application.applicationContext)
     val feedback = FeedbackManager(application.applicationContext)
     private val sessionController = GameSessionController(repository, feedback, viewModelScope)
-    val multiplayerSession = MultiplayerSessionManager(viewModelScope)
+    val multiplayerSession: MultiplayerSessionManager = MultiplayerSessionHolder.session
 
     val ludoEngine: LudoEngine get() = sessionController.ludoEngine
     val sholoEngine: SholoGutiEngine get() = sessionController.sholoEngine
     val carromEngine: CarromEngine get() = sessionController.carromEngine
     val chessEngine: ChessEngine get() = sessionController.chessEngine
+    val ticTacToeEngine: TicTacToeEngine get() = sessionController.ticTacToeEngine
 
     val settings: StateFlow<AppSettings> = repository.settingsFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
@@ -164,6 +173,7 @@ class BoardNestViewModel(application: Application) : AndroidViewModel(applicatio
     val sholoSession: StateFlow<SholoSessionUiState> = sessionController.sholoSession
     val carromSession: StateFlow<CarromSessionUiState> = sessionController.carromSession
     val chessSession: StateFlow<ChessSessionUiState> = sessionController.chessSession
+    val ticTacToeSession: StateFlow<TicTacToeSessionUiState> = sessionController.ticTacToeSession
     val lastResult: StateFlow<ActiveResultSummary?> = sessionController.lastResult
 
     val nearbyState: StateFlow<NearbyUiState> = multiplayerSession.nearbyState
@@ -174,6 +184,7 @@ class BoardNestViewModel(application: Application) : AndroidViewModel(applicatio
     val mpSholoState = multiplayerSession.sholoState
     val mpCarromState = multiplayerSession.carromState
     val mpChessState = multiplayerSession.chessState
+    val mpTicTacToeState = multiplayerSession.ticTacToeState
     val mpEvents: SharedFlow<MultiplayerSessionManager.SessionEvent> = multiplayerSession.events
 
     private val _mpSholoSelectedNode = MutableStateFlow<Int?>(null)
@@ -275,6 +286,7 @@ class BoardNestViewModel(application: Application) : AndroidViewModel(applicatio
     fun toggleSholoQuickRace() { feedback.playTap(); _setup.update { it.copy(sholoQuickRace8 = !it.sholoQuickRace8) } }
     fun selectCarromPreset(preset: String) { feedback.playTap(); _setup.update { it.copy(carromPreset = preset) } }
     fun selectChessClock(seconds: Int) { feedback.playTap(); _setup.update { it.copy(chessClockSeconds = seconds) } }
+    fun selectTicTacToeVariant(variant: String) { feedback.playTap(); _setup.update { it.copy(ticTacToeVariant = variant) } }
 
     fun selectMode(mode: MatchMode) {
         feedback.playTap()
@@ -469,6 +481,8 @@ class BoardNestViewModel(application: Application) : AndroidViewModel(applicatio
     fun onChessOfferDraw() = sessionController.onHumanChessOfferDraw()
     fun onChessRespondDraw(accept: Boolean) = sessionController.onHumanChessRespondDraw(accept)
 
+    fun onTicTacToeCellTap(cellIndex: Int): Boolean = sessionController.onHumanTicTacToeCellTap(cellIndex)
+
     fun undoMove() {
         sessionController.undoMove()
     }
@@ -549,7 +563,8 @@ class BoardNestViewModel(application: Application) : AndroidViewModel(applicatio
             sholoForcedCapture = cfg.sholoForcedCapture,
             sholoQuickRace = cfg.sholoQuickRace8,
             carromPreset = cfg.carromPreset,
-            chessClockSeconds = cfg.chessClockSeconds
+            chessClockSeconds = cfg.chessClockSeconds,
+            ticTacToeVariant = cfg.ticTacToeVariant
         )
     }
 
@@ -620,6 +635,11 @@ class BoardNestViewModel(application: Application) : AndroidViewModel(applicatio
         )
         observeBluetoothTransport(transport)
         refreshPairedBluetoothDevices()
+    }
+
+    fun switchToWifiDirectOnly() {
+        feedback.playTap()
+        multiplayerSession.switchToWifiDirectOnly()
     }
 
     fun refreshPairedBluetoothDevices() {
@@ -865,6 +885,15 @@ class BoardNestViewModel(application: Application) : AndroidViewModel(applicatio
     fun onMpChessRespondDraw(accept: Boolean) =
         multiplayerSession.submitChessMove(if (accept) ChessMove.AcceptDraw else ChessMove.DeclineDraw)
 
+    fun onMpTicTacToeCellTap(cellIndex: Int) {
+        feedback.playTap()
+        multiplayerSession.submitTicTacToeMove(cellIndex)
+    }
+
+    fun retryMpSync() {
+        multiplayerSession.retrySyncNow()
+    }
+
     fun handoverAfkSeat(seatIndex: Int) = multiplayerSession.handoverAfkSeatToComputer(seatIndex)
     fun dismissAfkPrompt() = multiplayerSession.dismissAfkPrompt()
     fun requestMpRematch() = multiplayerSession.requestRematch()
@@ -914,6 +943,9 @@ class BoardNestViewModel(application: Application) : AndroidViewModel(applicatio
 
     override fun onCleared() {
         super.onCleared()
-        multiplayerSession.detachTransport()
+        btDevicesJob?.cancel()
+        btScanningJob?.cancel()
+        // MultiplayerSessionHolder is app-scoped so transports survive navigation, Pause, and Settings.
+        // Explicit disconnects happen via leaveMultiplayerSession().
     }
 }

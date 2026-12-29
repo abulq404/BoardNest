@@ -16,10 +16,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.SmartToy
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -43,6 +45,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.multiplayer.session.AfkPromptState
+import com.example.multiplayer.session.ConnectionStatus
 import com.example.ui.components.GoldPrimaryButton
 import com.example.ui.components.PlayerAvatar
 import com.example.ui.theme.BnBackground
@@ -53,6 +56,116 @@ import com.example.ui.theme.BnSurfaceElevated
 import com.example.ui.theme.BnTextPrimary
 import com.example.ui.theme.BnTextSecondary
 import com.example.ui.theme.SeatCoral
+import com.example.ui.theme.SeatEmerald
+
+/** Tiny subtle connection status dot for active multiplayer top utility bars. */
+@Composable
+fun ConnectionStatusDot(
+    status: ConnectionStatus,
+    modifier: Modifier = Modifier,
+) {
+    val dotColor = when (status) {
+        ConnectionStatus.CONNECTED -> SeatEmerald
+        ConnectionStatus.SYNCING -> BnGold
+        ConnectionStatus.DISCONNECTED -> SeatCoral
+    }
+    Box(
+        modifier = modifier
+            .size(10.dp)
+            .clip(CircleShape)
+            .background(dotColor)
+            .border(1.dp, BnBackground.copy(alpha = 0.7f), CircleShape)
+            .testTag("mp_connection_status_dot"),
+    )
+}
+
+@Composable
+fun WaitingForHostPill(
+    visible: Boolean,
+    text: String,
+    modifier: Modifier = Modifier,
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(),
+        exit = fadeOut(),
+        modifier = modifier,
+    ) {
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .background(BnSurfaceElevated)
+                .border(1.dp, BnGold.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
+                .padding(horizontal = 12.dp, vertical = 5.dp)
+                .testTag("waiting_for_host_pill"),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Sync,
+                contentDescription = null,
+                tint = BnGold,
+                modifier = Modifier.size(14.dp),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelMedium,
+                color = BnTextPrimary,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+fun HostSyncDelayedBanner(
+    visible: Boolean,
+    onRetry: () -> Unit,
+    onLeave: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(),
+        exit = fadeOut(),
+        modifier = modifier,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(BnSurfaceElevated)
+                .border(1.dp, BnGold.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
+                .padding(horizontal = 12.dp, vertical = 6.dp)
+                .testTag("sync_delayed_banner"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = stringResource(R.string.mp_sync_delayed),
+                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                color = BnTextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                TextButton(
+                    onClick = onRetry,
+                    modifier = Modifier.testTag("sync_delayed_retry_btn"),
+                ) {
+                    Text(stringResource(R.string.nearby_retry), color = BnGold, fontWeight = FontWeight.SemiBold)
+                }
+                TextButton(
+                    onClick = onLeave,
+                    modifier = Modifier.testTag("sync_delayed_leave_btn"),
+                ) {
+                    Text(stringResource(R.string.mp_leave), color = SeatCoral, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
 
 @Composable
 fun ReconnectingPill(

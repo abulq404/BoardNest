@@ -12,6 +12,7 @@ enum class GameId(val minPlayers: Int, val maxPlayers: Int, val implementedPhase
     DOTS_AND_BOXES(minPlayers = 2, maxPlayers = 4, implementedPhase = 1),
     CARROM(minPlayers = 2, maxPlayers = 4, implementedPhase = 4),
     CHESS(minPlayers = 2, maxPlayers = 2, implementedPhase = 4),
+    TIC_TAC_TOE(minPlayers = 2, maxPlayers = 2, implementedPhase = 4),
 }
 
 @Serializable

@@ -152,6 +152,8 @@ fun LudoScreen(
     onExitZeroMove: () -> Unit,
     localSeatIndex: Int = 0,
     isMultiplayer: Boolean = false,
+    pendingRollAck: Boolean = false,
+    connectionStatus: com.example.multiplayer.session.ConnectionStatus? = null,
     multiplayerOverlayTop: (@Composable () -> Unit)? = null,
     onOpenSettings: () -> Unit = {},
     onDieSettled: () -> Unit = {},
@@ -394,6 +396,10 @@ fun LudoScreen(
                             )
                         }
                     }
+                    if (isMultiplayer && connectionStatus != null) {
+                        ConnectionStatusDot(status = connectionStatus)
+                        Spacer(modifier = Modifier.width(4.dp))
+                    }
                     SettingsGearButton(
                         onClick = onOpenSettings,
                         visualSize = 40.dp,
@@ -423,9 +429,11 @@ fun LudoScreen(
                             accentColor = ludoColorForVisualCorner(0),
                             isActive = state.currentSeatIndex == tlSeat.seatIndex,
                             canRoll = state.currentSeatIndex == tlSeat.seatIndex &&
+                                (!isMultiplayer || tlSeat.seatIndex == localSeatIndex) &&
                                 state.phase == TurnPhase.WAITING_FOR_ROLL &&
                                 tlSeat.kind == SeatKind.HUMAN &&
-                                !session.isRolling && !session.isAiThinking && !session.isAnimatingToken,
+                                !session.isRolling && !session.isAiThinking && !session.isAnimatingToken &&
+                                !pendingRollAck,
                             isRolling = session.isRolling && state.currentSeatIndex == tlSeat.seatIndex,
                             dieValue = if (state.currentSeatIndex == tlSeat.seatIndex) {
                                 if (session.isRolling) session.dieDisplayValue else (state.currentRoll ?: session.dieDisplayValue)
@@ -449,9 +457,11 @@ fun LudoScreen(
                             accentColor = ludoColorForVisualCorner(1),
                             isActive = state.currentSeatIndex == trSeat.seatIndex,
                             canRoll = state.currentSeatIndex == trSeat.seatIndex &&
+                                (!isMultiplayer || trSeat.seatIndex == localSeatIndex) &&
                                 state.phase == TurnPhase.WAITING_FOR_ROLL &&
                                 trSeat.kind == SeatKind.HUMAN &&
-                                !session.isRolling && !session.isAiThinking && !session.isAnimatingToken,
+                                !session.isRolling && !session.isAiThinking && !session.isAnimatingToken &&
+                                !pendingRollAck,
                             isRolling = session.isRolling && state.currentSeatIndex == trSeat.seatIndex,
                             dieValue = if (state.currentSeatIndex == trSeat.seatIndex) {
                                 if (session.isRolling) session.dieDisplayValue else (state.currentRoll ?: session.dieDisplayValue)
@@ -590,9 +600,11 @@ fun LudoScreen(
                             accentColor = ludoColorForVisualCorner(3),
                             isActive = state.currentSeatIndex == blSeat.seatIndex,
                             canRoll = state.currentSeatIndex == blSeat.seatIndex &&
+                                (!isMultiplayer || blSeat.seatIndex == localSeatIndex) &&
                                 state.phase == TurnPhase.WAITING_FOR_ROLL &&
                                 blSeat.kind == SeatKind.HUMAN &&
-                                !session.isRolling && !session.isAiThinking && !session.isAnimatingToken,
+                                !session.isRolling && !session.isAiThinking && !session.isAnimatingToken &&
+                                !pendingRollAck,
                             isRolling = session.isRolling && state.currentSeatIndex == blSeat.seatIndex,
                             dieValue = if (state.currentSeatIndex == blSeat.seatIndex) {
                                 if (session.isRolling) session.dieDisplayValue else (state.currentRoll ?: session.dieDisplayValue)
@@ -616,9 +628,11 @@ fun LudoScreen(
                             accentColor = ludoColorForVisualCorner(2),
                             isActive = state.currentSeatIndex == brSeat.seatIndex,
                             canRoll = state.currentSeatIndex == brSeat.seatIndex &&
+                                (!isMultiplayer || brSeat.seatIndex == localSeatIndex) &&
                                 state.phase == TurnPhase.WAITING_FOR_ROLL &&
                                 brSeat.kind == SeatKind.HUMAN &&
-                                !session.isRolling && !session.isAiThinking && !session.isAnimatingToken,
+                                !session.isRolling && !session.isAiThinking && !session.isAnimatingToken &&
+                                !pendingRollAck,
                             isRolling = session.isRolling && state.currentSeatIndex == brSeat.seatIndex,
                             dieValue = if (state.currentSeatIndex == brSeat.seatIndex) {
                                 if (session.isRolling) session.dieDisplayValue else (state.currentRoll ?: session.dieDisplayValue)

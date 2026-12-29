@@ -106,6 +106,28 @@ class CompositeWifiTransport(
         lan.connectDirect(ip, port, roomCode, gameId, hostName)
     }
 
+    /**
+     * Switches discovery explicitly to router-free Wi-Fi Direct when LAN TCP fails
+     * (e.g., AP/router client isolation blocks direct IP reachability).
+     */
+    fun switchToWifiDirectOnly(gameId: String) {
+        lan.stopDiscovery()
+        nearby.stopDiscovery()
+        discoveredByCode.entries.removeIf { it.value.transportType != TransportType.WIFI_STAR }
+        if (wifiDirect.isAvailable) {
+            wifiDirect.startDiscovery(gameId)
+            _events.tryEmit(TransportEvent.Notice("Searching Wi-Fi Direct phones (no router needed)..."))
+        } else {
+            _events.tryEmit(
+                TransportEvent.Error(
+                    message = "Allow Nearby Devices / Location permission to use Wi-Fi Direct.",
+                    recoverable = true,
+                    action = ErrorAction.OPEN_APP_SETTINGS
+                )
+            )
+        }
+    }
+
     override fun startAdvertising(
         roomId: String,
         roomCode: String,

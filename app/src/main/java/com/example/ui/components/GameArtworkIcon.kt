@@ -68,6 +68,7 @@ fun GameArtworkIcon(
                     GameId.DOTS_AND_BOXES -> drawDotsAndBoxesIcon(BnGold, BnIconSlate)
                     GameId.CARROM -> drawCarromIcon(BnGold, BnIconSlate, BnBorder)
                     GameId.CHESS -> drawChessIcon(BnGold, BnIconSlate, BnBorder)
+                    GameId.TIC_TAC_TOE -> drawTicTacToeIcon(BnGold, BnIconSlate)
                 }
             }
         }
@@ -328,3 +329,33 @@ private fun DrawScope.drawChessIcon(gold: Color, slate: Color, border: Color) {
     )
     drawLine(slate.copy(alpha = 0.7f), Offset(s * 0.24f, s * 0.72f), Offset(s * 0.76f, s * 0.72f), strokeWidth = strokeW * 0.75f, cap = StrokeCap.Round)
 }
+
+/**
+ * 6. Tic-Tac-Toe: Crisp 3x3 hairline hash grid, muted gold X (#E2BE78), and slate O (#6F8091).
+ */
+private fun DrawScope.drawTicTacToeIcon(gold: Color, slate: Color) {
+    val s = size.minDimension
+    val lineW = (s * 0.055f).coerceAtLeast(1.1f)
+    val markW = (s * 0.09f).coerceAtLeast(1.8f)
+    val p1 = s / 3f
+    val p2 = (s * 2f) / 3f
+
+    // 3x3 hairline hash grid
+    drawLine(slate.copy(alpha = 0.55f), Offset(p1, s * 0.06f), Offset(p1, s * 0.94f), strokeWidth = lineW, cap = StrokeCap.Round)
+    drawLine(slate.copy(alpha = 0.55f), Offset(p2, s * 0.06f), Offset(p2, s * 0.94f), strokeWidth = lineW, cap = StrokeCap.Round)
+    drawLine(slate.copy(alpha = 0.55f), Offset(s * 0.06f, p1), Offset(s * 0.94f, p1), strokeWidth = lineW, cap = StrokeCap.Round)
+    drawLine(slate.copy(alpha = 0.55f), Offset(s * 0.06f, p2), Offset(s * 0.94f, p2), strokeWidth = lineW, cap = StrokeCap.Round)
+
+    // Muted gold X in center & top-left
+    val r = s * 0.095f
+    listOf(Offset(s * 0.5f, s * 0.5f), Offset(s * 0.165f, s * 0.165f)).forEach { c ->
+        drawLine(gold, Offset(c.x - r, c.y - r), Offset(c.x + r, c.y + r), strokeWidth = markW, cap = StrokeCap.Round)
+        drawLine(gold, Offset(c.x + r, c.y - r), Offset(c.x - r, c.y + r), strokeWidth = markW, cap = StrokeCap.Round)
+    }
+
+    // Slate O in bottom-right & top-right
+    listOf(Offset(s * 0.835f, s * 0.835f), Offset(s * 0.835f, s * 0.165f)).forEach { c ->
+        drawCircle(slate, radius = r, center = c, style = Stroke(width = markW))
+    }
+}
+

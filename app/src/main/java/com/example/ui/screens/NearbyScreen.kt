@@ -34,6 +34,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -143,6 +145,7 @@ fun NearbyScreen(
     onConnectPairedBluetooth: (PairedBluetoothDeviceInfo) -> Unit,
     onFindUnpairedPhones: () -> Unit,
     onSwitchToClassicBluetooth: () -> Unit,
+    onSwitchToWifiDirect: () -> Unit = {},
     onRefreshPairedDevices: () -> Unit,
     onCancelConnect: () -> Unit,
     onOpenDebugPreviewLobby: () -> Unit,
@@ -292,6 +295,7 @@ fun NearbyScreen(
                 locationPermLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
             }
             ErrorAction.TRY_LOCAL_WIFI -> onStartScan()
+            ErrorAction.TRY_WIFI_DIRECT -> onSwitchToWifiDirect()
             ErrorAction.TRY_CLASSIC_BT -> onSwitchToClassicBluetooth()
             ErrorAction.NONE -> onStartScan()
         }
@@ -301,6 +305,8 @@ fun NearbyScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(BnBackground)
+            .navigationBarsPadding()
+            .imePadding()
             .padding(horizontal = 20.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -623,7 +629,10 @@ fun NearbyScreen(
                         ActionableErrorBanner(
                             message = state.errorMessage,
                             action = state.errorAction,
+                            matchMode = matchMode,
                             onAction = { triggerErrorAction(state.errorAction) },
+                            onRetry = onStartScan,
+                            onUseWifiDirect = onSwitchToWifiDirect,
                         )
                         Spacer(modifier = Modifier.height(10.dp))
                     }
@@ -794,7 +803,7 @@ fun NearbyScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(24.dp))
         }
     }
 
@@ -1050,8 +1059,13 @@ private fun NoticePill(
 private fun ActionableErrorBanner(
     message: String,
     action: ErrorAction,
+    matchMode: MatchMode,
     onAction: () -> Unit,
+    onRetry: () -> Unit,
+    onUseWifiDirect: () -> Unit,
 ) {
+    val showWifiDualButtons = matchMode == MatchMode.SAME_WIFI &&
+        (action == ErrorAction.TRY_WIFI_DIRECT || action == ErrorAction.RETRY || action == ErrorAction.TRY_LOCAL_WIFI)
     val actionLabel = when (action) {
         ErrorAction.RETRY -> stringResource(R.string.nearby_retry)
         ErrorAction.OPEN_APP_SETTINGS -> stringResource(R.string.nearby_open_settings)
@@ -1060,6 +1074,7 @@ private fun ActionableErrorBanner(
         ErrorAction.OPEN_LOCATION_SETTINGS -> stringResource(R.string.nearby_turn_on_location)
         ErrorAction.REQUEST_LOCATION_PERMISSION -> stringResource(R.string.nearby_allow)
         ErrorAction.TRY_LOCAL_WIFI -> stringResource(R.string.nearby_retry)
+        ErrorAction.TRY_WIFI_DIRECT -> stringResource(R.string.nearby_use_wifi_direct)
         ErrorAction.TRY_CLASSIC_BT -> stringResource(R.string.nearby_try_classic_bt)
         ErrorAction.NONE -> null
     }
@@ -1086,7 +1101,28 @@ private fun ActionableErrorBanner(
                 modifier = Modifier.weight(1f),
             )
         }
-        if (actionLabel != null) {
+        if (showWifiDualButtons) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(
+                    onClick = onRetry,
+                    modifier = Modifier.testTag("nearby_error_retry_btn"),
+                ) {
+                    Text(stringResource(R.string.nearby_retry), color = BnTextPrimary, fontWeight = FontWeight.SemiBold)
+                }
+                Spacer(modifier = Modifier.width(6.dp))
+                TextButton(
+                    onClick = onUseWifiDirect,
+                    modifier = Modifier.testTag("nearby_error_wifi_direct_btn"),
+                ) {
+                    Text(stringResource(R.string.nearby_use_wifi_direct), color = BnGold, fontWeight = FontWeight.Bold)
+                }
+            }
+        } else if (actionLabel != null) {
             Spacer(modifier = Modifier.height(6.dp))
             TextButton(onClick = onAction, modifier = Modifier.align(Alignment.End)) {
                 Text(actionLabel, color = BnGold, fontWeight = FontWeight.SemiBold)

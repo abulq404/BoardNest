@@ -539,6 +539,22 @@ private fun RulesSection(
                         )
                     }
                 }
+                GameId.TIC_TAC_TOE -> {
+                    listOf(
+                        "CLASSIC" to R.string.ttt_variant_classic,
+                        "TWIST" to R.string.ttt_variant_twist,
+                    ).forEach { (variant, labelRes) ->
+                        FilterChip(
+                            selected = rules.ticTacToeVariant == variant,
+                            onClick = { if (editable) onUpdateRules(rules.copy(ticTacToeVariant = variant)) },
+                            label = { Text(stringResource(labelRes)) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = BnGold.copy(alpha = 0.2f),
+                                selectedLabelColor = BnGold,
+                            ),
+                        )
+                    }
+                }
                 else -> Unit
             }
         }

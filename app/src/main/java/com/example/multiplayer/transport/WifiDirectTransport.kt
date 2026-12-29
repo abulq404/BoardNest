@@ -19,13 +19,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
-import java.io.DataInputStream
-import java.io.DataOutputStream
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.ConcurrentHashMap
@@ -66,7 +67,7 @@ class WifiDirectTransport(
 
     private val peersByAddr = ConcurrentHashMap<String, WifiP2pDevice>()
     private val sockets = ConcurrentHashMap<String, Socket>()
-    private val outputs = ConcurrentHashMap<String, DataOutputStream>()
+    private val outgoingChannels = ConcurrentHashMap<String, Channel<ByteArray>>()
 
     fun currentGroupOwnerIp(): String? = groupOwnerIp
 
@@ -217,7 +218,7 @@ class WifiDirectTransport(
                                 gameId = discoveryGameId,
                                 transportType = TransportType.WIFI_STAR,
                                 currentPlayers = 1,
-                                maxPlayers = if (discoveryGameId == "SHOLO_GUTI" || discoveryGameId == "CHESS") 2 else 4,
+                                maxPlayers = if (discoveryGameId == "SHOLO_GUTI" || discoveryGameId == "CHESS" || discoveryGameId == "TIC_TAC_TOE") 2 else 4,
                                 pairedDeviceAddress = addr
                             )
                         )
@@ -312,19 +313,31 @@ class WifiDirectTransport(
 
     private fun attachSocket(peerId: String, peerName: String, socket: Socket) {
         try {
-            val out = DataOutputStream(socket.outputStream)
-            val input = DataInputStream(socket.inputStream)
+            socket.tcpNoDelay = true
+            val out = BufferedOutputStream(socket.outputStream)
+            val input = BufferedInputStream(socket.inputStream)
+            val outChannel = Channel<ByteArray>(capacity = 64)
             sockets[peerId] = socket
-            outputs[peerId] = out
+            outgoingChannels[peerId] = outChannel
             _events.tryEmit(TransportEvent.PeerConnected(peerId, peerName))
+
+            scope.launch {
+                try {
+                    for (frame in outChannel) {
+                        LengthPrefixedFraming.writeFrame(out, frame)
+                    }
+                } catch (_: Exception) {
+                    // Handled in finally
+                } finally {
+                    disconnectPeer(peerId)
+                }
+            }
+
             scope.launch {
                 try {
                     while (!socket.isClosed) {
-                        val len = input.readInt()
-                        if (len <= 0 || len > MAX_PAYLOAD_BYTES) break
-                        val bytes = ByteArray(len)
-                        input.readFully(bytes)
-                        _events.tryEmit(TransportEvent.BytesReceived(peerId, bytes))
+                        val payload = LengthPrefixedFraming.readFrame(input) ?: break
+                        _events.tryEmit(TransportEvent.BytesReceived(peerId, payload))
                     }
                 } catch (_: Exception) {
                     // Normal disconnect
@@ -354,30 +367,25 @@ class WifiDirectTransport(
     }
 
     override fun sendBytes(endpointId: String, bytes: ByteArray): Boolean {
-        if (bytes.size > MAX_PAYLOAD_BYTES) return false
-        val out = outputs[endpointId] ?: return false
-        scope.launch {
-            try {
-                synchronized(out) {
-                    out.writeInt(bytes.size)
-                    out.write(bytes)
-                    out.flush()
-                }
-            } catch (_: Exception) {
-                disconnectPeer(endpointId)
-            }
+        if (bytes.isEmpty() || bytes.size > MAX_PAYLOAD_BYTES) return false
+        val ch = outgoingChannels[endpointId] ?: return false
+        val result = ch.trySend(bytes)
+        if (result.isFailure) {
+            if (result.isClosed) disconnectPeer(endpointId)
+            return false
         }
         return true
     }
 
     override fun broadcastBytes(bytes: ByteArray) {
-        if (bytes.size > MAX_PAYLOAD_BYTES) return
-        outputs.keys.toList().forEach { peerId -> sendBytes(peerId, bytes) }
+        if (bytes.isEmpty() || bytes.size > MAX_PAYLOAD_BYTES) return
+        outgoingChannels.keys.toList().forEach { peerId -> sendBytes(peerId, bytes) }
     }
 
     override fun disconnectPeer(endpointId: String) {
         val sock = sockets.remove(endpointId)
-        outputs.remove(endpointId)
+        val ch = outgoingChannels.remove(endpointId)
+        ch?.close()
         runCatching { sock?.close() }
         if (sock != null) {
             _events.tryEmit(TransportEvent.PeerDisconnected(endpointId, "Disconnected"))

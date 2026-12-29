@@ -82,12 +82,22 @@ enum class RematchStatus {
     WAITING_FOR_HOST
 }
 
+enum class ConnectionStatus {
+    CONNECTED,
+    SYNCING,
+    DISCONNECTED
+}
+
 data class MultiplayerGameOverlayState(
     val isActive: Boolean = false,
     val isHost: Boolean = false,
     val roomCode: String = "",
     val localSeatIndex: Int = 0,
     val seats: List<LobbySeatDto> = emptyList(),
+    val connectionStatus: ConnectionStatus = ConnectionStatus.CONNECTED,
+    val pendingRollAck: Boolean = false,
+    val guestWaitingForHost: Boolean = false,
+    val hostSyncDelayed: Boolean = false,
     val reconnectingSecondsLeft: Int? = null,
     val hostDisconnected: Boolean = false,
     val afkPrompt: AfkPromptState? = null,

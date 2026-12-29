@@ -90,6 +90,7 @@ import com.example.games.shologuti.SholoGutiMove
 import com.example.games.shologuti.SholoGutiState
 import com.example.games.shologuti.SholoHitResult
 import com.example.games.shologuti.SholoTopology
+import com.example.multiplayer.session.ConnectionStatus
 import com.example.ui.components.CountdownAvatarRing
 import com.example.ui.components.GoldPrimaryButton
 import com.example.ui.components.SettingsGearButton
@@ -135,6 +136,7 @@ fun SholoGutiScreen(
     onExitZeroMove: () -> Unit,
     localSeatIndex: Int = 0,
     isMultiplayer: Boolean = false,
+    connectionStatus: ConnectionStatus? = null,
     multiplayerOverlayTop: (@Composable () -> Unit)? = null,
     onOpenSettings: () -> Unit = {},
 ) {
@@ -276,6 +278,9 @@ fun SholoGutiScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
+                if (isMultiplayer && connectionStatus != null) {
+                    ConnectionStatusDot(status = connectionStatus)
+                }
                 SettingsGearButton(
                     onClick = onOpenSettings,
                     visualSize = 40.dp,

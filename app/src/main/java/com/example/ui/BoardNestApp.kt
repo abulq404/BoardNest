@@ -45,6 +45,7 @@ import com.example.app.session.ChessSessionUiState
 import com.example.app.session.DotsSessionUiState
 import com.example.app.session.LudoSessionUiState
 import com.example.app.session.SholoSessionUiState
+import com.example.app.session.TicTacToeSessionUiState
 import com.example.games.dots.DotsAndBoxesEngine
 import com.example.multiplayer.session.MultiplayerSessionManager
 import com.example.multiplayer.session.RematchStatus
@@ -55,6 +56,7 @@ import com.example.ui.screens.DifficultyScreen
 import com.example.ui.screens.DotsAndBoxesScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.HostDisconnectedDialog
+import com.example.ui.screens.HostSyncDelayedBanner
 import com.example.ui.screens.LobbyScreen
 import com.example.ui.screens.LudoScreen
 import com.example.ui.screens.ModeScreen
@@ -68,6 +70,8 @@ import com.example.ui.components.rememberReducedMotion
 import com.example.ui.screens.ResultStandingEntry
 import com.example.ui.screens.SholoGutiScreen
 import com.example.ui.screens.SplashScreen
+import com.example.ui.screens.TicTacToeScreen
+import com.example.ui.screens.WaitingForHostPill
 import com.example.ui.theme.BoardNestTheme
 import kotlinx.serialization.Serializable
 
@@ -83,6 +87,7 @@ import kotlinx.serialization.Serializable
 @Serializable data object SholoGutiGameRoute
 @Serializable data object CarromGameRoute
 @Serializable data object ChessGameRoute
+@Serializable data object TicTacToeGameRoute
 @Serializable data object PausedRoute
 @Serializable data object ResultRoute
 @Serializable data object SettingsRoute
@@ -92,6 +97,7 @@ private fun routeForGame(gameId: GameId): Any = when (gameId) {
     GameId.SHOLO_GUTI -> SholoGutiGameRoute
     GameId.CARROM -> CarromGameRoute
     GameId.CHESS -> ChessGameRoute
+    GameId.TIC_TAC_TOE -> TicTacToeGameRoute
     else -> DotsGameRoute
 }
 
@@ -113,6 +119,7 @@ fun BoardNestApp(
     val sholoSession by viewModel.sholoSession.collectAsStateWithLifecycle()
     val carromSession by viewModel.carromSession.collectAsStateWithLifecycle()
     val chessSession by viewModel.chessSession.collectAsStateWithLifecycle()
+    val ticTacToeSession by viewModel.ticTacToeSession.collectAsStateWithLifecycle()
     val lastResult by viewModel.lastResult.collectAsStateWithLifecycle()
     val stats by viewModel.stats.collectAsStateWithLifecycle()
     val isMpActive by viewModel.isMultiplayerActive.collectAsStateWithLifecycle()
@@ -127,6 +134,7 @@ fun BoardNestApp(
     val mpChessState by viewModel.mpChessState.collectAsStateWithLifecycle()
     val mpChessSelected by viewModel.mpChessSelectedSquare.collectAsStateWithLifecycle()
     val mpChessPromotion by viewModel.mpChessPromotion.collectAsStateWithLifecycle()
+    val mpTicTacToeState by viewModel.mpTicTacToeState.collectAsStateWithLifecycle()
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -211,12 +219,16 @@ fun BoardNestApp(
         val mpChessOutcome = androidx.compose.runtime.remember(mpChessState) {
             mpChessState?.let { viewModel.chessEngine.isTerminal(it) }
         }
+        val mpTicTacToeOutcome = androidx.compose.runtime.remember(mpTicTacToeState) {
+            mpTicTacToeState?.let { viewModel.ticTacToeEngine.isTerminal(it) }
+        }
         val isLiveMpMatch = isMpActive && (
             (mpDotsState != null && mpDotsOutcome == null) ||
                 (mpLudoState != null && mpLudoOutcome == null) ||
                 (mpSholoState != null && mpSholoOutcome == null) ||
                 (mpCarromState != null && mpCarromOutcome == null) ||
-                (mpChessState != null && mpChessOutcome == null)
+                (mpChessState != null && mpChessOutcome == null) ||
+                (mpTicTacToeState != null && mpTicTacToeOutcome == null)
             )
 
         LaunchedEffect(
@@ -225,11 +237,13 @@ fun BoardNestApp(
             sholoSession.outcome,
             carromSession.outcome,
             chessSession.outcome,
+            ticTacToeSession.outcome,
             mpDotsOutcome,
             mpLudoOutcome,
             mpSholoOutcome,
             mpCarromOutcome,
             mpChessOutcome,
+            mpTicTacToeOutcome,
             isMpActive,
         ) {
             val dest = navController.currentBackStackEntry?.destination ?: return@LaunchedEffect
@@ -249,6 +263,9 @@ fun BoardNestApp(
                 !isMpActive && chessSession.outcome != null && dest.hasRoute<ChessGameRoute>() -> {
                     navController.navigate(ResultRoute) { popUpTo(ChessGameRoute) { inclusive = true } }
                 }
+                !isMpActive && ticTacToeSession.outcome != null && dest.hasRoute<TicTacToeGameRoute>() -> {
+                    navController.navigate(ResultRoute) { popUpTo(TicTacToeGameRoute) { inclusive = true } }
+                }
                 isMpActive && mpDotsOutcome != null && dest.hasRoute<DotsGameRoute>() -> {
                     navController.navigate(ResultRoute) { popUpTo(DotsGameRoute) { inclusive = true } }
                 }
@@ -263,6 +280,9 @@ fun BoardNestApp(
                 }
                 isMpActive && mpChessOutcome != null && dest.hasRoute<ChessGameRoute>() -> {
                     navController.navigate(ResultRoute) { popUpTo(ChessGameRoute) { inclusive = true } }
+                }
+                isMpActive && mpTicTacToeOutcome != null && dest.hasRoute<TicTacToeGameRoute>() -> {
+                    navController.navigate(ResultRoute) { popUpTo(TicTacToeGameRoute) { inclusive = true } }
                 }
             }
         }
@@ -353,6 +373,7 @@ fun BoardNestApp(
                         onToggleSholoQuickRace = { viewModel.toggleSholoQuickRace() },
                         onSelectCarromPreset = { viewModel.selectCarromPreset(it) },
                         onSelectChessClock = { viewModel.selectChessClock(it) },
+                        onSelectTicTacToeVariant = { viewModel.selectTicTacToeVariant(it) },
                         onModeChosen = { mode ->
                             when (mode) {
                                 MatchMode.COMPUTER -> navController.navigate(DifficultyRoute) { launchSingleTop = true }
@@ -387,6 +408,7 @@ fun BoardNestApp(
                         onConnectPairedBluetooth = { viewModel.connectPairedBluetoothDevice(it) },
                         onFindUnpairedPhones = { viewModel.findUnpairedBluetoothPhones() },
                         onSwitchToClassicBluetooth = { viewModel.switchToClassicBluetooth() },
+                        onSwitchToWifiDirect = { viewModel.switchToWifiDirectOnly() },
                         onRefreshPairedDevices = { viewModel.refreshPairedBluetoothDevices() },
                         onCancelConnect = { viewModel.cancelNearbyConnect() },
                         onOpenDebugPreviewLobby = { viewModel.openDebugPreviewLobby() },
@@ -485,6 +507,7 @@ fun BoardNestApp(
                         avatarBitmap = avatarBitmap,
                         localSeatIndex = if (isMpActive) mpOverlay.localSeatIndex else 0,
                         isMultiplayer = isMpActive,
+                        connectionStatus = if (isMpActive) mpOverlay.connectionStatus else null,
                         multiplayerOverlayTop = if (isMpActive) {
                             {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -534,10 +557,26 @@ fun BoardNestApp(
                         avatarBitmap = avatarBitmap,
                         localSeatIndex = if (isMpActive) mpOverlay.localSeatIndex else 0,
                         isMultiplayer = isMpActive,
+                        pendingRollAck = isMpActive && mpOverlay.pendingRollAck,
+                        connectionStatus = if (isMpActive) mpOverlay.connectionStatus else null,
                         multiplayerOverlayTop = if (isMpActive) {
                             {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                     ReconnectingPill(secondsLeft = mpOverlay.reconnectingSecondsLeft)
+                                    WaitingForHostPill(
+                                        visible = mpOverlay.guestWaitingForHost && !mpOverlay.hostSyncDelayed,
+                                        text = stringResource(R.string.mp_waiting_for_host),
+                                    )
+                                    HostSyncDelayedBanner(
+                                        visible = mpOverlay.hostSyncDelayed,
+                                        onRetry = { viewModel.retryMpSync() },
+                                        onLeave = {
+                                            viewModel.leaveMultiplayerSession()
+                                            navController.navigate(HomeRoute) {
+                                                popUpTo(HomeRoute) { inclusive = true }
+                                            }
+                                        },
+                                    )
                                     AfkTakeoverBanner(
                                         prompt = mpOverlay.afkPrompt,
                                         isHost = mpOverlay.isHost,
@@ -585,6 +624,7 @@ fun BoardNestApp(
                         avatarBitmap = avatarBitmap,
                         localSeatIndex = if (isMpActive) mpOverlay.localSeatIndex else 0,
                         isMultiplayer = isMpActive,
+                        connectionStatus = if (isMpActive) mpOverlay.connectionStatus else null,
                         multiplayerOverlayTop = if (isMpActive) {
                             {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -632,6 +672,7 @@ fun BoardNestApp(
                         avatarBitmap = avatarBitmap,
                         localSeatIndex = if (isMpActive) mpOverlay.localSeatIndex else 0,
                         isMultiplayer = isMpActive,
+                        connectionStatus = if (isMpActive) mpOverlay.connectionStatus else null,
                         multiplayerOverlayTop = if (isMpActive) {
                             {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -683,6 +724,7 @@ fun BoardNestApp(
                         avatarBitmap = avatarBitmap,
                         localSeatIndex = if (isMpActive) mpOverlay.localSeatIndex else 0,
                         isMultiplayer = isMpActive,
+                        connectionStatus = if (isMpActive) mpOverlay.connectionStatus else null,
                         selectedSquareOverride = if (isMpActive) mpChessSelected else null,
                         pendingPromotionOverride = if (isMpActive) mpChessPromotion else null,
                         multiplayerOverlayTop = if (isMpActive) {
@@ -703,6 +745,71 @@ fun BoardNestApp(
                         onSelectPromotion = { if (isMpActive) viewModel.onMpChessPromotionSelect(it) else viewModel.onChessPromotionSelect(it) },
                         onDismissPromotion = { if (isMpActive) viewModel.dismissMpChessPromotion() else viewModel.dismissChessPromotion() },
                         onRespondDraw = { if (isMpActive) viewModel.onMpChessRespondDraw(it) else viewModel.onChessRespondDraw(it) },
+                        onOpenSettings = { openSettings(true) },
+                        onPause = {
+                            if (!isMpActive) viewModel.setMatchPaused(true)
+                            navController.navigate(PausedRoute)
+                        },
+                        onExitZeroMove = {
+                            if (isMpActive) viewModel.leaveMultiplayerSession() else viewModel.exitWithoutSavingMatch()
+                            navController.navigate(HomeRoute) {
+                                popUpTo(HomeRoute) { inclusive = true }
+                            }
+                        },
+                    )
+                }
+
+                composable<TicTacToeGameRoute> {
+                    val effectiveTttSession = if (isMpActive) {
+                        TicTacToeSessionUiState(
+                            state = mpTicTacToeState,
+                            mode = setup.selectedMode,
+                            outcome = mpTicTacToeOutcome,
+                            turnTimeRemainingSec = mpTicTacToeState?.timeRemainingSec ?: 0,
+                            turnTimeTotalSec = com.example.games.tictactoe.TicTacToeEngine.TURN_DURATION_SECONDS,
+                            toastMessageKey = mpOverlay.toastMessage,
+                        )
+                    } else ticTacToeSession
+                    TicTacToeScreen(
+                        session = effectiveTttSession,
+                        settings = settings,
+                        profile = profile,
+                        avatarBitmap = avatarBitmap,
+                        localSeatIndex = if (isMpActive) mpOverlay.localSeatIndex else 0,
+                        isMultiplayer = isMpActive,
+                        connectionStatus = if (isMpActive) mpOverlay.connectionStatus else null,
+                        multiplayerOverlayTop = if (isMpActive) {
+                            {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    ReconnectingPill(secondsLeft = mpOverlay.reconnectingSecondsLeft)
+                                    WaitingForHostPill(
+                                        visible = mpOverlay.guestWaitingForHost && !mpOverlay.hostSyncDelayed,
+                                        text = stringResource(R.string.mp_waiting_for_host),
+                                    )
+                                    HostSyncDelayedBanner(
+                                        visible = mpOverlay.hostSyncDelayed,
+                                        onRetry = { viewModel.retryMpSync() },
+                                        onLeave = {
+                                            viewModel.leaveMultiplayerSession()
+                                            navController.navigate(HomeRoute) {
+                                                popUpTo(HomeRoute) { inclusive = true }
+                                            }
+                                        },
+                                    )
+                                    AfkTakeoverBanner(
+                                        prompt = mpOverlay.afkPrompt,
+                                        isHost = mpOverlay.isHost,
+                                        onHandToComputer = { mpOverlay.afkPrompt?.let { viewModel.handoverAfkSeat(it.seatIndex) } },
+                                        onWait = { viewModel.dismissAfkPrompt() },
+                                    )
+                                }
+                            }
+                        } else null,
+                        onCellTap = { cellIdx ->
+                            if (isMpActive) viewModel.onMpTicTacToeCellTap(cellIdx)
+                            else viewModel.onTicTacToeCellTap(cellIdx)
+                        },
+                        onBlockedTap = { if (!isMpActive) viewModel.playBlockedTick() },
                         onOpenSettings = { openSettings(true) },
                         onPause = {
                             if (!isMpActive) viewModel.setMatchPaused(true)
@@ -879,7 +986,28 @@ fun BoardNestApp(
                                     )
                                 } else null
                             }
-                            else -> null
+                            GameId.TIC_TAC_TOE -> {
+                                val st = mpTicTacToeState
+                                val out = mpTicTacToeOutcome
+                                if (st != null && out != null) {
+                                    val wIdx = out.winnerSeats.firstOrNull() ?: 0
+                                    val wSeat = st.seats.getOrNull(wIdx)
+                                    ActiveResultSummary(
+                                        gameId = gameId,
+                                        outcome = out,
+                                        turns = st.turnNumber - 1,
+                                        winnerName = wSeat?.name ?: "Player",
+                                        winnerColorIndex = wSeat?.colorIndex ?: 0,
+                                        winnerSeatIndex = wIdx,
+                                        humanWon = !out.isDraw && out.winnerSeats.contains(mpOverlay.localSeatIndex),
+                                        primaryStatLabelKey = "score",
+                                        primaryStatValue = (st.scores.getOrElse(mpOverlay.localSeatIndex) { 0 }).toString(),
+                                        secondaryStatLabelKey = "turns",
+                                        secondaryStatValue = (st.turnNumber - 1).toString(),
+                                        boardLabel = if (st.variant == com.example.games.tictactoe.TicTacToeVariant.TWIST) "Twist" else "Classic",
+                                    )
+                                } else null
+                            }
                         }
                     } else null
 
@@ -910,6 +1038,7 @@ fun BoardNestApp(
                         mpSholoState,
                         mpCarromState,
                         mpChessState,
+                        mpTicTacToeState,
                     ) {
                         val gId = effectiveSummary?.gameId ?: return@remember emptyList()
                         val outcome = effectiveSummary.outcome
@@ -991,6 +1120,23 @@ fun BoardNestApp(
                                         sortScore = if (isWin) 1 else 0,
                                         scoreKind = "moves",
                                         scoreValue = st.fullMoveNumber,
+                                        isWinner = isWin,
+                                        isLocalUser = idx == localSeatIdx,
+                                    )
+                                }?.sortedByDescending { it.sortScore }.orEmpty()
+                            }
+                            GameId.TIC_TAC_TOE -> {
+                                val st = if (isMpActive) mpTicTacToeState else ticTacToeSession.state
+                                st?.seats?.mapIndexed { idx, seat ->
+                                    val score = st.scores.getOrElse(idx) { 0 }
+                                    val isWin = !outcome.isDraw && outcome.winnerSeats.contains(idx)
+                                    ResultStandingEntry(
+                                        seatIndex = idx,
+                                        name = seat.name,
+                                        colorIndex = seat.colorIndex,
+                                        sortScore = score * 10 + (if (isWin) 1 else 0),
+                                        scoreKind = "score",
+                                        scoreValue = score,
                                         isWinner = isWin,
                                         isLocalUser = idx == localSeatIdx,
                                     )

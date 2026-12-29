@@ -265,6 +265,12 @@ fun PausedScreen(
                         R.string.chess_rules_3,
                         R.string.chess_rules_4,
                     )
+                    GameId.TIC_TAC_TOE -> R.string.ttt_rules_title to listOf(
+                        R.string.ttt_rules_1,
+                        R.string.ttt_rules_2,
+                        R.string.ttt_rules_3,
+                        R.string.ttt_rules_4,
+                    )
                     else -> R.string.dots_rules_title to listOf(
                         R.string.dots_rules_1,
                         R.string.dots_rules_2,
@@ -452,6 +458,7 @@ fun ResultScreen(
         "points" -> stringResource(R.string.carrom_stat_points)
         "pocketed" -> stringResource(R.string.carrom_stat_pocketed)
         "moves" -> stringResource(R.string.chess_stat_moves)
+        "score" -> stringResource(R.string.ttt_stat_score)
         else -> stringResource(R.string.stat_boxes)
     }
 
@@ -595,6 +602,7 @@ fun ResultScreen(
                                 "points" -> stringResource(R.string.result_points_score, entry.scoreValue)
                                 "pocketed" -> stringResource(R.string.result_pocketed_score, entry.scoreValue)
                                 "moves" -> stringResource(R.string.result_moves_score, entry.scoreValue)
+                                "score" -> entry.scoreValue.toString()
                                 else -> entry.scoreValue.toString()
                             }
                             val seatColor = SeatColors.getOrElse(entry.colorIndex.mod(SeatColors.size)) { BnGold }

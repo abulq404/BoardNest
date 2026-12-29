@@ -171,6 +171,7 @@ fun gameDisplayName(gameId: GameId): String = when (gameId) {
     GameId.DOTS_AND_BOXES -> stringResource(R.string.game_dots_boxes)
     GameId.CARROM -> stringResource(R.string.game_carrom)
     GameId.CHESS -> stringResource(R.string.game_chess)
+    GameId.TIC_TAC_TOE -> stringResource(R.string.game_tic_tac_toe)
 }
 
 @Composable
@@ -180,6 +181,7 @@ private fun gameShortDescription(gameId: GameId): String = when (gameId) {
     GameId.DOTS_AND_BOXES -> stringResource(R.string.desc_dots_boxes)
     GameId.CARROM -> stringResource(R.string.desc_carrom)
     GameId.CHESS -> stringResource(R.string.desc_chess)
+    GameId.TIC_TAC_TOE -> stringResource(R.string.desc_tic_tac_toe)
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -318,6 +320,7 @@ fun HomeScreen(
                 GameId.DOTS_AND_BOXES,
                 GameId.CARROM,
                 GameId.CHESS,
+                GameId.TIC_TAC_TOE,
             )
             val cardShape = RoundedCornerShape(16.dp)
             val reducedMotion = rememberReducedMotion()
@@ -439,6 +442,7 @@ fun ModeScreen(
     onToggleSholoQuickRace: () -> Unit,
     onSelectCarromPreset: (String) -> Unit = {},
     onSelectChessClock: (Int) -> Unit = {},
+    onSelectTicTacToeVariant: (String) -> Unit = {},
     onModeChosen: (MatchMode) -> Unit,
     onOpenSettings: () -> Unit = {},
 ) {
@@ -670,6 +674,37 @@ fun ModeScreen(
                             )
                         }
                     }
+                }
+                GameId.TIC_TAC_TOE -> {
+                    Text(
+                        text = stringResource(R.string.rules_preset),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = BnTextSecondary,
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        PresetChip(
+                            label = stringResource(R.string.ttt_variant_classic),
+                            selected = setup.ticTacToeVariant == "CLASSIC",
+                            onClick = { onSelectTicTacToeVariant("CLASSIC") },
+                            modifier = Modifier.weight(1f).testTag("ttt_variant_classic"),
+                        )
+                        PresetChip(
+                            label = stringResource(R.string.ttt_variant_twist),
+                            selected = setup.ticTacToeVariant == "TWIST",
+                            onClick = { onSelectTicTacToeVariant("TWIST") },
+                            modifier = Modifier.weight(1f).testTag("ttt_variant_twist"),
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = stringResource(R.string.ttt_variant_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = BnTextSecondary,
+                    )
                 }
                 else -> {
                     Row(

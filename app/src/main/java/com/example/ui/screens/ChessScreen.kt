@@ -76,6 +76,7 @@ import com.example.games.chess.ChessPieceType
 import com.example.games.chess.ChessRulesHelper
 import com.example.games.chess.ChessSquares
 import com.example.games.chess.ChessState
+import com.example.multiplayer.session.ConnectionStatus
 import com.example.ui.components.PlayerAvatar
 import com.example.ui.components.SettingsGearButton
 import com.example.ui.components.TurnToastPill
@@ -109,6 +110,7 @@ fun ChessScreen(
     onExitZeroMove: () -> Unit,
     localSeatIndex: Int = 0,
     isMultiplayer: Boolean = false,
+    connectionStatus: ConnectionStatus? = null,
     selectedSquareOverride: Int? = null,
     pendingPromotionOverride: Pair<Int, Int>? = null,
     multiplayerOverlayTop: (@Composable () -> Unit)? = null,
@@ -235,6 +237,10 @@ fun ChessScreen(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f).padding(start = 4.dp),
             )
+            if (isMultiplayer && connectionStatus != null) {
+                ConnectionStatusDot(status = connectionStatus)
+                Spacer(modifier = Modifier.width(6.dp))
+            }
             SettingsGearButton(
                 onClick = onOpenSettings,
                 visualSize = 40.dp,

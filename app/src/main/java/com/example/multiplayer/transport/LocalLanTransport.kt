@@ -1,6 +1,9 @@
 package com.example.multiplayer.transport
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
@@ -11,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -19,16 +23,19 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import java.io.DataInputStream
-import java.io.DataOutputStream
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.net.ConnectException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
+import java.net.NoRouteToHostException
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -49,29 +56,70 @@ class LocalLanTransport(
         const val UDP_BEACON_PORT = DiscoveryCodec.DEFAULT_UDP_BEACON_PORT
         const val BEACON_INTERVAL_MS = 1_200L
 
+        const val CONNECT_TIMEOUT_MS = 5_000
+        const val SELF_PROBE_TIMEOUT_MS = 300
+
         /**
-         * Returns the best local non-loopback IPv4 address (preferring wlan/ap/p2p interfaces).
+         * Returns the best active `TRANSPORT_WIFI` [Network] handle if available.
+         * Ensures Android 10–16 without internet routes private LAN TCP over Wi-Fi instead of cellular.
          */
-        fun resolveLocalIpv4Address(): String? {
+        @Suppress("DEPRECATION")
+        fun findActiveWifiNetwork(context: Context): Network? {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return null
+            return runCatching {
+                cm.allNetworks.firstOrNull { net ->
+                    val caps = cm.getNetworkCapabilities(net)
+                    caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+                }
+            }.getOrNull()
+        }
+
+        /**
+         * Returns the best local non-cellular, non-VPN, non-loopback private IPv4 address.
+         * Checks `ConnectivityManager.getLinkProperties(wifiNetwork)?.linkAddresses` FIRST,
+         * then falls back to `NetworkInterface` enumeration ranked by `LanAddressResolver`.
+         */
+        fun resolveLocalIpv4Address(context: Context? = null): String? {
             return try {
-                val interfaces = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
-                val candidates = mutableListOf<Pair<Int, String>>()
-                for (iface in interfaces) {
-                    if (!iface.isUp || iface.isLoopback) continue
-                    val name = iface.name.lowercase()
-                    val priority = when {
-                        name.startsWith("p2p") -> 0
-                        name.startsWith("wlan") || name.startsWith("ap") || name.startsWith("swlan") -> 1
-                        name.startsWith("eth") -> 2
-                        else -> 3
-                    }
-                    for (addr in iface.inetAddresses.toList()) {
-                        if (addr is Inet4Address && !addr.isLoopbackAddress && addr.isSiteLocalAddress) {
-                            candidates += priority to addr.hostAddress.orEmpty()
+                val candidates = mutableListOf<LanAddressResolver.InterfaceCandidate>()
+                if (context != null) {
+                    val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                    val wifiNet = findActiveWifiNetwork(context)
+                    if (cm != null && wifiNet != null) {
+                        val linkProps = runCatching { cm.getLinkProperties(wifiNet) }.getOrNull()
+                        val ifaceName = linkProps?.interfaceName ?: "wlan0"
+                        linkProps?.linkAddresses.orEmpty().forEach { la ->
+                            val addr = la.address
+                            if (addr is Inet4Address) {
+                                candidates += LanAddressResolver.InterfaceCandidate(
+                                    interfaceName = ifaceName,
+                                    ipAddress = addr.hostAddress.orEmpty(),
+                                    fromActiveWifiLink = true,
+                                    isLoopback = addr.isLoopbackAddress,
+                                    isUp = true
+                                )
+                            }
                         }
                     }
                 }
-                candidates.minByOrNull { it.first }?.second?.takeIf { JoinLinkParser.isValidIpv4(it) }
+                val interfaces = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+                for (iface in interfaces) {
+                    val isUp = runCatching { iface.isUp }.getOrDefault(false)
+                    val isLoopback = runCatching { iface.isLoopback }.getOrDefault(true)
+                    if (!isUp || isLoopback) continue
+                    for (addr in iface.inetAddresses.toList()) {
+                        if (addr is Inet4Address && !addr.isLoopbackAddress) {
+                            candidates += LanAddressResolver.InterfaceCandidate(
+                                interfaceName = iface.name.orEmpty(),
+                                ipAddress = addr.hostAddress.orEmpty(),
+                                fromActiveWifiLink = false,
+                                isLoopback = false,
+                                isUp = true
+                            )
+                        }
+                    }
+                }
+                LanAddressResolver.pickBestHostIpv4(candidates)
             } catch (_: Throwable) {
                 null
             }
@@ -120,10 +168,10 @@ class LocalLanTransport(
 
     private val resolvedEndpoints = ConcurrentHashMap<String, Pair<InetAddress, Int>>()
     private val sockets = ConcurrentHashMap<String, Socket>()
-    private val outputs = ConcurrentHashMap<String, DataOutputStream>()
+    private val outgoingChannels = ConcurrentHashMap<String, Channel<ByteArray>>()
 
     fun currentHostEndpointInfo(): Pair<String, Int>? {
-        val ip = hostingIp ?: resolveLocalIpv4Address() ?: return null
+        val ip = hostingIp ?: resolveLocalIpv4Address(appContext) ?: return null
         val port = hostingPort
         return if (port in 1..65535) ip to port else null
     }
@@ -176,8 +224,34 @@ class LocalLanTransport(
                     }
                 }
                 serverSocket = server
-                hostingPort = server.localPort
-                hostingIp = resolveLocalIpv4Address()
+                hostingPort = LanAddressResolver.resolveAdvertisedPort(server.localPort, FIXED_GAME_PORT)
+                hostingIp = resolveLocalIpv4Address(appContext)
+
+                // Accept loop starts immediately so the 300ms loopback self-probe passes cleanly.
+                val acceptJob = scope.launch {
+                    while (!server.isClosed && isActive) {
+                        val socket = runCatching { server.accept() }.getOrNull() ?: break
+                        // Ignore loopback self-probe sockets cleanly without registering as a player peer.
+                        if (socket.inetAddress?.isLoopbackAddress == true) {
+                            runCatching { socket.close() }
+                            continue
+                        }
+                        val peerId = "lan_${UUID.randomUUID().toString().take(8)}"
+                        attachSocket(peerId, "Player", socket)
+                    }
+                }
+
+                // 300ms TCP loopback self-probe confirms listener is reachable before advertising.
+                val selfProbeOk = runCatching {
+                    Socket().use { probe ->
+                        probe.tcpNoDelay = true
+                        probe.connect(InetSocketAddress("127.0.0.1", hostingPort), SELF_PROBE_TIMEOUT_MS)
+                    }
+                    true
+                }.getOrDefault(false)
+                if (!selfProbeOk) {
+                    _events.tryEmit(TransportEvent.Notice("Wi-Fi listener starting..."))
+                }
 
                 val encodedName = DiscoveryCodec.encodeEndpointName(
                     gameId = gameId,
@@ -206,22 +280,17 @@ class LocalLanTransport(
                     }
                 }
 
-                // 2) Start UDP Local Discovery Beacon every 1.5s
+                // 2) Start UDP Local Discovery Beacon with the ACTUAL bound port
                 startUdpBeaconBroadcast(gameId, roomCode, hostingPort, hostName)
 
-                // 3) Accept incoming TCP peers
-                while (!server.isClosed && isActive) {
-                    val socket = server.accept()
-                    val peerId = "lan_${UUID.randomUUID().toString().take(8)}"
-                    attachSocket(peerId, "Player", socket)
-                }
+                acceptJob.join()
             } catch (_: Exception) {
                 if (serverSocket?.isClosed == false) {
                     _events.tryEmit(
                         TransportEvent.Error(
                             message = "Local Wi-Fi listener stopped.",
                             recoverable = true,
-                            action = ErrorAction.OPEN_WIFI_SETTINGS
+                            action = ErrorAction.TRY_WIFI_DIRECT
                         )
                     )
                 }
@@ -393,6 +462,28 @@ class LocalLanTransport(
         }
     }
 
+    private fun createClientSocket(targetIp: String): Socket {
+        if (LanAddressResolver.isPrivateLanIpv4(targetIp)) {
+            val wifiNet = findActiveWifiNetwork(appContext)
+            if (wifiNet != null) {
+                val boundSocket = runCatching { wifiNet.socketFactory.createSocket() }.getOrNull()
+                if (boundSocket != null) return boundSocket.apply { tcpNoDelay = true }
+            }
+        }
+        return Socket().apply { tcpNoDelay = true }
+    }
+
+    private fun mapConnectError(e: Exception, ip: String, port: Int): String {
+        return when (e) {
+            is ConnectException ->
+                "Host room is closed on $ip:$port. Ask them to open Create Room, or try Wi-Fi Direct."
+            is SocketTimeoutException, is NoRouteToHostException ->
+                "Cannot reach $ip on this Wi-Fi. Router isolation may be active — try Wi-Fi Direct."
+            else ->
+                "Could not reach $ip on port $port. Retry or use Wi-Fi Direct."
+        }
+    }
+
     override fun connectToRoom(room: DiscoveredRoom, localDisplayName: String) {
         val directIp = room.hostIp
         val directPort = room.hostPort
@@ -404,24 +495,27 @@ class LocalLanTransport(
         if (target == null) {
             _events.tryEmit(
                 TransportEvent.Error(
-                    message = "Room address is no longer available. Scan again.",
+                    message = "Room address is no longer available. Scan again or use Wi-Fi Direct.",
                     recoverable = true,
-                    action = ErrorAction.RETRY
+                    action = ErrorAction.TRY_WIFI_DIRECT
                 )
             )
             return
         }
+        val targetIp = target.first.hostAddress.orEmpty()
         scope.launch {
+            var socket: Socket? = null
             try {
-                val socket = Socket()
-                socket.connect(InetSocketAddress(target.first, target.second), 6_000)
+                socket = createClientSocket(targetIp)
+                socket.connect(InetSocketAddress(target.first, target.second), CONNECT_TIMEOUT_MS)
                 attachSocket(room.endpointId, room.hostName, socket)
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                runCatching { socket?.close() }
                 _events.tryEmit(
                     TransportEvent.Error(
-                        message = "Could not connect to ${room.hostName}. Check that both phones share the same Wi-Fi.",
+                        message = mapConnectError(e, targetIp.ifBlank { room.hostName }, target.second),
                         recoverable = true,
-                        action = ErrorAction.RETRY
+                        action = ErrorAction.TRY_WIFI_DIRECT
                     )
                 )
             }
@@ -447,18 +541,20 @@ class LocalLanTransport(
         }
         val endpointId = "$ip:$port"
         scope.launch {
+            var socket: Socket? = null
             try {
                 val addr = InetAddress.getByName(ip)
-                val socket = Socket()
-                socket.connect(InetSocketAddress(addr, port), 6_000)
+                socket = createClientSocket(ip)
+                socket.connect(InetSocketAddress(addr, port), CONNECT_TIMEOUT_MS)
                 resolvedEndpoints[endpointId] = addr to port
                 attachSocket(endpointId, hostName, socket)
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                runCatching { socket?.close() }
                 _events.tryEmit(
                     TransportEvent.Error(
-                        message = "Could not reach $ip on port $port. Check Wi-Fi or hotspot.",
+                        message = mapConnectError(e, ip, port),
                         recoverable = true,
-                        action = ErrorAction.RETRY
+                        action = ErrorAction.TRY_WIFI_DIRECT
                     )
                 )
             }
@@ -468,25 +564,35 @@ class LocalLanTransport(
     private fun attachSocket(peerId: String, peerName: String, socket: Socket) {
         try {
             socket.tcpNoDelay = true
-            val output = DataOutputStream(socket.getOutputStream())
-            val input = DataInputStream(socket.getInputStream())
+            val output = BufferedOutputStream(socket.getOutputStream())
+            val input = BufferedInputStream(socket.getInputStream())
+            val outChannel = Channel<ByteArray>(capacity = 64)
             sockets[peerId] = socket
-            outputs[peerId] = output
+            outgoingChannels[peerId] = outChannel
             _events.tryEmit(TransportEvent.PeerConnected(peerId, peerName))
+
+            // Dedicated IO writer coroutine guarantees strict frame ordering without blocking callers.
+            scope.launch {
+                try {
+                    for (frame in outChannel) {
+                        LengthPrefixedFraming.writeFrame(output, frame)
+                    }
+                } catch (_: Exception) {
+                    // Disconnect handled in finally
+                } finally {
+                    disconnectPeer(peerId)
+                }
+            }
+
+            // Dedicated IO reader coroutine decodes 4-byte big-endian length-prefixed UTF-8 frames.
             scope.launch {
                 try {
                     while (!socket.isClosed) {
-                        val len = input.readInt()
-                        if (len <= 0 || len > MAX_PAYLOAD_BYTES) {
-                            _events.tryEmit(TransportEvent.Error("Oversized frame dropped"))
-                            break
-                        }
-                        val bytes = ByteArray(len)
-                        input.readFully(bytes)
-                        _events.tryEmit(TransportEvent.BytesReceived(peerId, bytes))
+                        val payload = LengthPrefixedFraming.readFrame(input) ?: break
+                        _events.tryEmit(TransportEvent.BytesReceived(peerId, payload))
                     }
                 } catch (_: Exception) {
-                    // Normal disconnect
+                    // Normal disconnect or invalid frame
                 } finally {
                     disconnectPeer(peerId)
                 }
@@ -507,30 +613,25 @@ class LocalLanTransport(
     }
 
     override fun sendBytes(endpointId: String, bytes: ByteArray): Boolean {
-        if (bytes.size > MAX_PAYLOAD_BYTES) return false
-        val out = outputs[endpointId] ?: return false
-        scope.launch {
-            try {
-                synchronized(out) {
-                    out.writeInt(bytes.size)
-                    out.write(bytes)
-                    out.flush()
-                }
-            } catch (_: Exception) {
-                disconnectPeer(endpointId)
-            }
+        if (bytes.isEmpty() || bytes.size > MAX_PAYLOAD_BYTES) return false
+        val channel = outgoingChannels[endpointId] ?: return false
+        val result = channel.trySend(bytes)
+        if (result.isFailure) {
+            if (result.isClosed) disconnectPeer(endpointId)
+            return false
         }
         return true
     }
 
     override fun broadcastBytes(bytes: ByteArray) {
-        if (bytes.size > MAX_PAYLOAD_BYTES) return
-        outputs.keys.toList().forEach { peerId -> sendBytes(peerId, bytes) }
+        if (bytes.isEmpty() || bytes.size > MAX_PAYLOAD_BYTES) return
+        outgoingChannels.keys.toList().forEach { peerId -> sendBytes(peerId, bytes) }
     }
 
     override fun disconnectPeer(endpointId: String) {
         val removedSocket = sockets.remove(endpointId)
-        outputs.remove(endpointId)
+        val ch = outgoingChannels.remove(endpointId)
+        ch?.close()
         runCatching { removedSocket?.close() }
         if (removedSocket != null) {
             _events.tryEmit(TransportEvent.PeerDisconnected(endpointId, "Disconnected"))
