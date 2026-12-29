@@ -35,15 +35,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.rounded.Bluetooth
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PersonOff
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SignalCellularAlt
 import androidx.compose.material.icons.rounded.SignalCellularAlt1Bar
 import androidx.compose.material.icons.rounded.SignalCellularAlt2Bar
 import androidx.compose.material.icons.rounded.SmartToy
-import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -87,7 +89,10 @@ import com.example.core.engine.GameSnapshot
 import com.example.core.engine.MatchMode
 import com.example.core.engine.PlayerSeat
 import com.example.core.engine.SeatKind
+import com.example.core.engine.SeriesFormat
+import com.example.core.engine.TurnTimerPreset
 import com.example.data.AppSettings
+import com.example.data.BluetoothResumeRecord
 import com.example.data.PlayerProfile
 import com.example.games.ludo.LudoState
 import com.example.ui.SetupUiState
@@ -95,6 +100,7 @@ import com.example.ui.components.BnCardGradient
 import com.example.ui.components.BoardNestLogo
 import com.example.ui.components.BoardNestOptionCard
 import com.example.ui.components.GameArtworkIcon
+import com.example.ui.components.GoldOutlinedButton
 import com.example.ui.components.GoldPrimaryButton
 import com.example.ui.components.OptionIconTile
 import com.example.ui.components.PlayerAvatar
@@ -184,7 +190,7 @@ private fun gameShortDescription(gameId: GameId): String = when (gameId) {
     GameId.TIC_TAC_TOE -> stringResource(R.string.desc_tic_tac_toe)
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     savedMatch: GameSnapshot?,
@@ -193,13 +199,58 @@ fun HomeScreen(
     onDiscardSaved: () -> Unit,
     onSelectGame: (GameId) -> Unit,
     onOpenSettings: () -> Unit,
+    bluetoothResume: BluetoothResumeRecord? = null,
+    onReconnectBluetoothResume: () -> Unit = {},
+    onFinishBluetoothResumeVsAi: () -> Unit = {},
+    onDismissBluetoothResume: () -> Unit = {},
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var showDiscardDialog by remember { mutableStateOf(false) }
     var lastBackPressMs by remember { mutableLongStateOf(0L) }
     val backExitMessage = stringResource(R.string.press_back_again_to_exit)
 
+    val gameOrder = remember {
+        listOf(
+            GameId.LUDO,
+            GameId.SHOLO_GUTI,
+            GameId.DOTS_AND_BOXES,
+            GameId.CARROM,
+            GameId.CHESS,
+            GameId.TIC_TAC_TOE,
+        )
+    }
+    var highlightedPickerIndex by remember { mutableStateOf<Int?>(null) }
+    var pickedGame by remember { mutableStateOf<GameId?>(null) }
+    var isSpinning by remember { mutableStateOf(false) }
+
+    val startRandomPick: () -> Unit = {
+        if (!isSpinning) {
+            isSpinning = true
+            pickedGame = null
+            scope.launch {
+                val targetIdx = kotlin.random.Random.nextInt(gameOrder.size)
+                if (settings.batterySaverEnabled) {
+                    highlightedPickerIndex = targetIdx
+                } else {
+                    val steps = 10 + targetIdx
+                    for (step in 0..steps) {
+                        highlightedPickerIndex = step % gameOrder.size
+                        delay(52L)
+                    }
+                }
+                pickedGame = gameOrder[targetIdx]
+                highlightedPickerIndex = null
+                isSpinning = false
+            }
+        }
+    }
+
     BackHandler {
+        if (pickedGame != null) {
+            pickedGame = null
+            return@BackHandler
+        }
         val now = System.currentTimeMillis()
         if (now - lastBackPressMs <= 1500L) {
             (context as? Activity)?.finish()
@@ -230,10 +281,37 @@ fun HomeScreen(
                     BoardNestLogo(size = 29.dp)
                 },
                 trailing = {
-                    SettingsGearButton(
-                        onClick = onOpenSettings,
-                        tag = "settings_icon_button",
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        IconButton(
+                            onClick = startRandomPick,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("home_pick_for_me_button"),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(BnSettingsBg)
+                                    .border(1.dp, BnSettingsBorder, CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Shuffle,
+                                    contentDescription = stringResource(R.string.pick_for_me),
+                                    tint = BnSettingsIconResting,
+                                    modifier = Modifier.size(17.dp),
+                                )
+                            }
+                        }
+                        SettingsGearButton(
+                            onClick = onOpenSettings,
+                            tag = "settings_icon_button",
+                        )
+                    }
                 },
             )
 
@@ -314,18 +392,63 @@ fun HomeScreen(
                 Spacer(modifier = Modifier.height(12.dp))
             }
 
-            val gameOrder = listOf(
-                GameId.LUDO,
-                GameId.SHOLO_GUTI,
-                GameId.DOTS_AND_BOXES,
-                GameId.CARROM,
-                GameId.CHESS,
-                GameId.TIC_TAC_TOE,
-            )
+            if (bluetoothResume != null) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = BnSurface,
+                    border = BorderStroke(1.25.dp, BnGold.copy(alpha = 0.72f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp)
+                        .testTag("home_bt_resume_card"),
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            GameArtworkIcon(gameId = bluetoothResume.gameId, size = 36.dp, showResumeBadge = true)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Paused with ${bluetoothResume.opponentName}",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = BnTextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = gameDisplayName(bluetoothResume.gameId),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = BnTextSecondary,
+                                )
+                            }
+                            IconButton(
+                                onClick = onDismissBluetoothResume,
+                                modifier = Modifier.size(48.dp).testTag("home_bt_resume_dismiss"),
+                            ) {
+                                Icon(Icons.Outlined.Close, contentDescription = "Dismiss", tint = BnTextSecondary, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            GoldPrimaryButton(
+                                label = stringResource(R.string.bt_resume_reconnect),
+                                onClick = onReconnectBluetoothResume,
+                                modifier = Modifier.weight(1f),
+                            )
+                            GoldOutlinedButton(
+                                label = stringResource(R.string.bt_resume_finish_ai),
+                                onClick = onFinishBluetoothResumeVsAi,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+            }
+
             val cardShape = RoundedCornerShape(16.dp)
-            val reducedMotion = rememberReducedMotion()
+            val reducedMotion = rememberReducedMotion() || settings.batterySaverEnabled
             val slidePx = with(LocalDensity.current) { 10.dp.toPx() }
             gameOrder.forEachIndexed { index, gameId ->
+                val isPickerHighlight = highlightedPickerIndex == index
                 val cardInteraction = remember(gameId) { MutableInteractionSource() }
                 val progress = remember(gameId) { Animatable(if (reducedMotion) 1f else 0f) }
                 LaunchedEffect(gameId, reducedMotion) {
@@ -348,7 +471,7 @@ fun HomeScreen(
                         .clip(cardShape)
                         .background(BnCardGradient)
                         .cardTopHighlight(16.dp)
-                        .border(1.dp, BnBorder, cardShape)
+                        .border(if (isPickerHighlight) 1.5.dp else 1.dp, if (isPickerHighlight) BnGold else BnBorder, cardShape)
                         .clickable(
                             enabled = true,
                             interactionSource = cardInteraction,
@@ -424,6 +547,46 @@ fun HomeScreen(
             },
         )
     }
+
+    pickedGame?.let { chosen ->
+        ModalBottomSheet(
+            onDismissRequest = { pickedGame = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = BnSurface,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 14.dp)
+                    .testTag("pick_for_me_sheet"),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                GameArtworkIcon(gameId = chosen, size = 58.dp)
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = stringResource(R.string.pick_for_me_title, gameDisplayName(chosen)),
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = BnGold,
+                )
+                Spacer(modifier = Modifier.height(18.dp))
+                GoldPrimaryButton(
+                    label = stringResource(R.string.play_now),
+                    onClick = {
+                        pickedGame = null
+                        onSelectGame(chosen)
+                    },
+                    modifier = Modifier.testTag("pick_for_me_play_button"),
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                GoldOutlinedButton(
+                    label = stringResource(R.string.pick_for_me_spin_again),
+                    onClick = startRandomPick,
+                    modifier = Modifier.testTag("pick_for_me_spin_again_button"),
+                )
+                Spacer(modifier = Modifier.height(16.dp))
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -463,7 +626,6 @@ fun ModeScreen(
             }
         }
     }
-    val wifiLabel = stringResource(R.string.mode_same_wifi)
     val btLabel = stringResource(R.string.mode_bluetooth)
 
     Column(
@@ -511,16 +673,6 @@ fun ModeScreen(
                 selected = setup.selectedMode == MatchMode.PASS_AND_PLAY,
                 onClick = { handleModeTap(MatchMode.PASS_AND_PLAY) },
                 modifier = Modifier.testTag("mode_pass_play"),
-            )
-            Spacer(modifier = Modifier.height(12.dp))
-
-            BoardNestOptionCard(
-                icon = Icons.Rounded.Wifi,
-                title = wifiLabel,
-                subtitle = stringResource(R.string.mode_wifi_note),
-                selected = setup.selectedMode == MatchMode.SAME_WIFI,
-                onClick = { handleModeTap(MatchMode.SAME_WIFI) },
-                modifier = Modifier.testTag("mode_same_wifi"),
             )
             Spacer(modifier = Modifier.height(12.dp))
 
@@ -872,6 +1024,13 @@ fun PlayersScreen(
     onSelectGridSize: (Int) -> Unit,
     onStart: () -> Unit,
     onOpenSettings: () -> Unit = {},
+    savedGuests: List<String> = emptyList(),
+    onRemoveSavedGuest: (String) -> Unit = {},
+    onSwapTwoPlayerColors: (() -> Unit)? = null,
+    selectedSeriesFormat: SeriesFormat = SeriesFormat.SINGLE,
+    onSelectSeriesFormat: (SeriesFormat) -> Unit = {},
+    selectedTimerPreset: TurnTimerPreset = TurnTimerPreset.NORMAL,
+    onSelectTimerPreset: (TurnTimerPreset) -> Unit = {},
 ) {
     var editingSeat by remember { mutableStateOf<PlayerSeat?>(null) }
     var editedText by remember { mutableStateOf("") }
@@ -1060,6 +1219,73 @@ fun PlayersScreen(
                 Spacer(modifier = Modifier.height(12.dp))
             }
 
+            if (activeTotal == 2 && onSwapTwoPlayerColors != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    TextButton(
+                        onClick = onSwapTwoPlayerColors,
+                        modifier = Modifier.height(48.dp).testTag("players_swap_colors_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SwapHoriz,
+                            contentDescription = stringResource(R.string.swap_colors),
+                            tint = BnGold,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(stringResource(R.string.swap_colors), color = BnGold, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+
+            if (activeTotal == 2 && setup.selectedGame != GameId.CHESS) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = stringResource(R.string.match_format_label),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = BnTextSecondary,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SeriesFormat.entries.forEach { fmt ->
+                        PresetChip(
+                            label = fmt.displayName,
+                            selected = selectedSeriesFormat == fmt,
+                            onClick = { onSelectSeriesFormat(fmt) },
+                            modifier = Modifier.weight(1f).testTag("series_format_${fmt.name.lowercase()}"),
+                        )
+                    }
+                }
+            }
+
+            if (setup.selectedGame != GameId.CHESS) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = stringResource(R.string.turn_timer_label),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = BnTextSecondary,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    TurnTimerPreset.entries.forEach { preset ->
+                        PresetChip(
+                            label = preset.displayName,
+                            selected = selectedTimerPreset == preset,
+                            onClick = { onSelectTimerPreset(preset) },
+                            modifier = Modifier.weight(1f).testTag("turn_timer_${preset.name.lowercase()}"),
+                        )
+                    }
+                }
+            }
+
             if (setup.selectedGame == GameId.DOTS_AND_BOXES) {
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(
@@ -1118,20 +1344,65 @@ fun PlayersScreen(
             containerColor = BnSurface,
             title = { Text(stringResource(R.string.edit_name_title), color = BnTextPrimary) },
             text = {
-                OutlinedTextField(
-                    value = editedText,
-                    onValueChange = { editedText = it.take(16) },
-                    singleLine = true,
-                    placeholder = { Text(stringResource(R.string.edit_name_hint), color = BnTextSecondary) },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = BnTextPrimary,
-                        unfocusedTextColor = BnTextPrimary,
-                        focusedBorderColor = BnGold,
-                        unfocusedBorderColor = BnBorder,
-                        cursorColor = BnGold,
-                    ),
-                    modifier = Modifier.testTag("seat_name_input"),
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = editedText,
+                        onValueChange = { editedText = it.take(16) },
+                        singleLine = true,
+                        placeholder = { Text(stringResource(R.string.edit_name_hint), color = BnTextSecondary) },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = BnTextPrimary,
+                            unfocusedTextColor = BnTextPrimary,
+                            focusedBorderColor = BnGold,
+                            unfocusedBorderColor = BnBorder,
+                            cursorColor = BnGold,
+                        ),
+                        modifier = Modifier.testTag("seat_name_input"),
+                    )
+                    if (savedGuests.isNotEmpty()) {
+                        Text(
+                            text = stringResource(R.string.saved_guests_label),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = BnTextSecondary,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            savedGuests.take(3).forEach { guest ->
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = BnBackground,
+                                    border = BorderStroke(1.dp, BnBorder),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .clickable { editedText = guest },
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = guest,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = BnTextPrimary,
+                                            maxLines = 1,
+                                        )
+                                        Spacer(modifier = Modifier.width(2.dp))
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Remove $guest",
+                                            tint = BnTextSecondary,
+                                            modifier = Modifier
+                                                .size(16.dp)
+                                                .clickable { onRemoveSavedGuest(guest) },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             },
             dismissButton = {
                 TextButton(onClick = { editingSeat = null }) {

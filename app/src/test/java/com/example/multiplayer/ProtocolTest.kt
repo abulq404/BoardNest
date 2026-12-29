@@ -51,7 +51,7 @@ class ProtocolTest {
         assertTrue(malformed is ProtocolCodec.DecodeResult.Malformed)
 
         val unknownType = ProtocolCodec.decodeString(
-            """{"version":1,"roomId":"r","seq":1,"senderId":"s","actionId":"a","timestampMs":0,"type":"FUTURE_TYPE","payloadJson":"{}"}"""
+            """{"version":$PROTOCOL_VERSION,"roomId":"r","seq":1,"senderId":"s","actionId":"a","timestampMs":0,"type":"FUTURE_TYPE","payloadJson":"{}"}"""
         )
         assertTrue(unknownType is ProtocolCodec.DecodeResult.UnknownType)
 
@@ -98,24 +98,5 @@ class ProtocolTest {
         assertEquals("Arafat", sanitized.displayName)
         assertNull(sanitized.avatarBytesBase64)
         assertEquals(7, sanitized.avatarStyleIndex)
-        assertEquals(0, sanitized.preferredColorIndex)
-    }
-
-    @Test
-    fun advertisedNameRoundTripsSafely() {
-        val raw = TransportLayer.encodeAdvertisedName(
-            roomCode = "4821",
-            gameId = "LUDO",
-            hostName = "Rafi|Phone",
-            maxPlayers = 4,
-            avatarStyle = 2,
-            colorIndex = 1
-        )
-        val room = TransportLayer.decodeAdvertisedName("ep_1", raw, TransportType.WIFI_STAR)
-        assertNotNull(room)
-        assertEquals("4821", room!!.roomCode)
-        assertEquals("LUDO", room.gameId)
-        assertEquals(4, room.maxPlayers)
-        assertEquals("Rafi Phone", room.hostName)
     }
 }

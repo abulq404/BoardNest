@@ -16,7 +16,6 @@ import com.example.multiplayer.protocol.TransportType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -69,7 +68,7 @@ class BluetoothRfcommTransport(
     private var insecureServerSocket: BluetoothServerSocket? = null
     private var discoveryReceiver: BroadcastReceiver? = null
     private val sockets = ConcurrentHashMap<String, BluetoothSocket>()
-    private val outgoingChannels = ConcurrentHashMap<String, Channel<ByteArray>>()
+    private val outgoingQueues = ConcurrentHashMap<String, DualPriorityQueue<ByteArray>>()
     private val seenAddresses = ConcurrentHashMap.newKeySet<String>()
     @Volatile private var connectingInProgress = false
 
@@ -373,15 +372,16 @@ class BluetoothRfcommTransport(
         try {
             val out = BufferedOutputStream(socket.outputStream)
             val input = BufferedInputStream(socket.inputStream)
-            val outChannel = Channel<ByteArray>(capacity = 64)
+            val outQueue = DualPriorityQueue<ByteArray>(highCapacity = 128, lowCapacity = 64)
             sockets[peerId] = socket
-            outgoingChannels[peerId] = outChannel
+            outgoingQueues[peerId] = outQueue
             _events.tryEmit(TransportEvent.PeerConnected(peerId, peerName))
 
-            // Dedicated IO writer coroutine guarantees strict frame ordering without blocking callers.
+            // Dedicated IO writer coroutine strictly drains gameplay traffic before avatar chunks.
             scope.launch {
                 try {
-                    for (frame in outChannel) {
+                    while (true) {
+                        val frame = outQueue.takeBlocking() ?: break
                         LengthPrefixedFraming.writeFrame(out, frame)
                     }
                 } catch (_: Exception) {
@@ -422,24 +422,25 @@ class BluetoothRfcommTransport(
 
     override fun sendBytes(endpointId: String, bytes: ByteArray): Boolean {
         if (bytes.isEmpty() || bytes.size > MAX_PAYLOAD_BYTES) return false
-        val channel = outgoingChannels[endpointId] ?: return false
-        val result = channel.trySend(bytes)
-        if (result.isFailure) {
-            if (result.isClosed) disconnectPeer(endpointId)
-            return false
-        }
-        return true
+        val queue = outgoingQueues[endpointId] ?: return false
+        return queue.enqueueHigh(bytes)
+    }
+
+    override fun sendLowPriorityBytes(endpointId: String, bytes: ByteArray): Boolean {
+        if (bytes.isEmpty() || bytes.size > MAX_PAYLOAD_BYTES) return false
+        val queue = outgoingQueues[endpointId] ?: return false
+        return queue.enqueueLow(bytes)
     }
 
     override fun broadcastBytes(bytes: ByteArray) {
         if (bytes.isEmpty() || bytes.size > MAX_PAYLOAD_BYTES) return
-        outgoingChannels.keys.toList().forEach { peerId -> sendBytes(peerId, bytes) }
+        outgoingQueues.keys.toList().forEach { peerId -> sendBytes(peerId, bytes) }
     }
 
     override fun disconnectPeer(endpointId: String) {
         val sock = sockets.remove(endpointId)
-        val ch = outgoingChannels.remove(endpointId)
-        ch?.close()
+        val queue = outgoingQueues.remove(endpointId)
+        queue?.close()
         runCatching { sock?.close() }
         if (sock != null) {
             _events.tryEmit(TransportEvent.PeerDisconnected(endpointId, "Disconnected"))

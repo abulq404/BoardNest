@@ -85,36 +85,11 @@ interface TransportLayer {
 
     fun sendBytes(endpointId: String, bytes: ByteArray): Boolean
 
+    fun sendLowPriorityBytes(endpointId: String, bytes: ByteArray): Boolean = sendBytes(endpointId, bytes)
+
     fun broadcastBytes(bytes: ByteArray)
 
     fun disconnectPeer(endpointId: String)
 
     fun stopAll()
-
-    companion object {
-        fun encodeAdvertisedName(
-            roomCode: String,
-            gameId: String,
-            hostName: String,
-            maxPlayers: Int,
-            avatarStyle: Int,
-            colorIndex: Int
-        ): String = DiscoveryCodec.encodeEndpointName(
-            gameId = gameId,
-            roomCode = roomCode,
-            hostName = hostName
-        )
-
-        fun decodeAdvertisedName(
-            endpointId: String,
-            rawName: String,
-            transportType: TransportType,
-            expectedGameId: String? = null
-        ): DiscoveredRoom? = DiscoveryCodec.decodeEndpointName(
-            endpointId = endpointId,
-            rawName = rawName,
-            transportType = transportType,
-            expectedGameId = expectedGameId
-        )
-    }
 }

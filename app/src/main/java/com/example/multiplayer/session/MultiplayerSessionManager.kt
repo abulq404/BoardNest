@@ -67,14 +67,18 @@ import com.example.multiplayer.protocol.StartGamePayload
 import com.example.multiplayer.protocol.StateSnapshotPayload
 import com.example.multiplayer.protocol.TransportType
 import com.example.multiplayer.protocol.WelcomePayload
+import com.example.core.engine.SeriesFormat
+import com.example.core.engine.SeriesTracker
+import com.example.core.engine.TurnTimerPreset
+import com.example.multiplayer.protocol.AvatarChunkPayload
+import com.example.multiplayer.protocol.AvatarChunker
+import com.example.multiplayer.protocol.AvatarRequestPayload
+import com.example.multiplayer.protocol.CanonicalColorSync
+import com.example.multiplayer.protocol.ReactionPayload
+import com.example.multiplayer.protocol.ResumeMatchReqPayload
 import com.example.multiplayer.transport.BluetoothRfcommTransport
-import com.example.multiplayer.transport.CompositeWifiTransport
 import com.example.multiplayer.transport.DiscoveredRoom
-import com.example.multiplayer.transport.DiscoveryCodec
 import com.example.multiplayer.transport.ErrorAction
-import com.example.multiplayer.transport.JoinCodeCodec
-import com.example.multiplayer.transport.JoinLinkParser
-import com.example.multiplayer.transport.LocalLanTransport
 import com.example.multiplayer.transport.PairedBluetoothDeviceInfo
 import com.example.multiplayer.transport.RoomDeduplicator
 import com.example.multiplayer.transport.TransportEvent
@@ -173,8 +177,9 @@ class MultiplayerSessionManager(
     private var roomId: String = ""
     private var roomCode: String = ""
     private var currentGameId: GameId = GameId.DOTS_AND_BOXES
-    private var currentMode: MatchMode = MatchMode.SAME_WIFI
+    private var currentMode: MatchMode = MatchMode.BLUETOOTH
     private var matchActive: Boolean = false
+    private var currentMatchId: String = ""
     private var seqCounter: Long = 0L
     private var lastAppliedHostSeq: Long = 0L
     private var rollIndexCounter: Int = 0
@@ -189,6 +194,23 @@ class MultiplayerSessionManager(
     private var guestZeroResyncSent: Boolean = false
     private var ticTacToeNextFirstSeat: Int = 0
     private var ticTacToeCumulativeScores: List<Int> = listOf(0, 0)
+    private var isRematchSwapPending: Boolean = false
+    private var activeReactionJob: Job? = null
+    private val reactionCooldown = ReactionCooldown(cooldownMs = 3_000L)
+    private var localAvatarBytesProvider: () -> ByteArray? = { null }
+    private var onPeerAvatarReceived: (hash: String, bytes: ByteArray) -> Unit = { _, _ -> }
+    private var hasPeerAvatarCached: (hash: String) -> Boolean = { false }
+    private val avatarReassemblers = ConcurrentHashMap<String, AvatarChunker.Reassembler>()
+
+    fun configureAvatarCallbacks(
+        localBytesProvider: () -> ByteArray?,
+        hasCached: (String) -> Boolean,
+        onReceived: (String, ByteArray) -> Unit
+    ) {
+        localAvatarBytesProvider = localBytesProvider
+        hasPeerAvatarCached = hasCached
+        onPeerAvatarReceived = onReceived
+    }
 
     fun maxSeatsFor(gameId: GameId, mode: MatchMode): Int = when {
         mode == MatchMode.BLUETOOTH -> 2
@@ -196,13 +218,13 @@ class MultiplayerSessionManager(
         else -> 4
     }
 
-    fun turnDurationFor(gameId: GameId): Int = when (gameId) {
-        GameId.DOTS_AND_BOXES -> 20
-        GameId.LUDO -> 30
-        GameId.SHOLO_GUTI -> 30
-        GameId.CARROM -> 30
-        GameId.CHESS -> _lobbyState.value.rules.chessClockSeconds
-        GameId.TIC_TAC_TOE -> TicTacToeEngine.TURN_DURATION_SECONDS
+    fun turnDurationFor(gameId: GameId): Int {
+        val preset = _lobbyState.value.rules.turnTimerPreset
+        return if (gameId == GameId.CHESS) {
+            preset.secondsFor(GameId.CHESS, currentMode).takeIf { it > 0 } ?: _lobbyState.value.rules.chessClockSeconds
+        } else {
+            preset.secondsFor(gameId, currentMode).coerceAtLeast(10)
+        }
     }
 
     fun attachTransport(
@@ -226,10 +248,7 @@ class MultiplayerSessionManager(
             matchMode = mode,
             transportType = newTransport.transportType,
             selectedTab = initialTab,
-            phase = NearbyPhase.IDLE,
-            usingLocalWifiFallback = usingLocalWifiFallback,
-            usingClassicBluetoothFallback = usingClassicBluetoothFallback,
-            playServicesAvailable = newTransport.isAvailable
+            phase = NearbyPhase.IDLE
         )
         transportJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             newTransport.events.collect { event ->
@@ -251,33 +270,6 @@ class MultiplayerSessionManager(
 
     fun setDiscoveringUnpairedBt(discovering: Boolean) {
         _nearbyState.update { it.copy(isDiscoveringUnpairedBt = discovering) }
-    }
-
-    fun matchOrWaitForRoomCode(code: String) {
-        val clean = code.filter { it.isDigit() }.take(4)
-        if (clean.length != 4) return
-        val match = _nearbyState.value.rooms.firstOrNull { it.roomCode.equals(clean, ignoreCase = true) }
-        if (match != null && !match.isWrongGame) {
-            _nearbyState.update { it.copy(pendingJoinRoomCode = null) }
-            joinRoom(match)
-        } else {
-            _nearbyState.update {
-                it.copy(
-                    pendingJoinRoomCode = clean,
-                    noticeMessage = "Looking for Room $clean...",
-                    errorMessage = null,
-                    errorAction = ErrorAction.NONE
-                )
-            }
-            if (_nearbyState.value.phase != NearbyPhase.SCANNING) {
-                startScanning()
-                _nearbyState.update { it.copy(pendingJoinRoomCode = clean) }
-            }
-        }
-    }
-
-    fun clearPendingJoinRoomCode() {
-        _nearbyState.update { it.copy(pendingJoinRoomCode = null) }
     }
 
     fun updateLocalProfile(profile: PeerProfileDto) {
@@ -317,22 +309,16 @@ class MultiplayerSessionManager(
                 rooms = emptyList(),
                 errorMessage = null,
                 errorAction = ErrorAction.NONE,
-                scanTimedOut = false,
-                showClassicBtHint = false
+                scanTimedOut = false
             )
         }
         t.startDiscovery(currentGameId.name)
         if (enableBackgroundTimers) {
             scanTimeoutJob = scope.launch {
-                delay(10_000L)
-                val mid = _nearbyState.value
-                if (mid.phase == NearbyPhase.SCANNING && mid.rooms.isEmpty()) {
-                    _nearbyState.update { it.copy(showClassicBtHint = true) }
-                }
-                delay((ROOM_SCAN_TIMEOUT_MS - 10_000L).coerceAtLeast(1_000L))
+                delay(ROOM_SCAN_TIMEOUT_MS.coerceAtLeast(1_000L))
                 val current = _nearbyState.value
                 if (current.phase == NearbyPhase.SCANNING && current.rooms.isEmpty()) {
-                    _nearbyState.update { it.copy(phase = NearbyPhase.EMPTY_SCAN, scanTimedOut = true, showClassicBtHint = true) }
+                    _nearbyState.update { it.copy(phase = NearbyPhase.EMPTY_SCAN, scanTimedOut = true) }
                 }
             }
         }
@@ -410,91 +396,50 @@ class MultiplayerSessionManager(
             hostAvatarStyle = localProfile.avatarStyleIndex,
             hostColorIndex = localProfile.preferredColorIndex
         )
-        refreshHostShareInfoAsync()
         startHeartbeatLoop()
         _events.tryEmit(SessionEvent.OpenLobby)
     }
 
-    private fun refreshHostShareInfoAsync() {
-        if (!enableBackgroundTimers) return
-        scope.launch {
-            repeat(6) {
-                val info = when (val t = transport) {
-                    is CompositeWifiTransport -> t.currentHostEndpointInfo()
-                    is LocalLanTransport -> t.currentHostEndpointInfo()
-                    else -> null
-                }
-                if (info != null) {
-                    val (ip, port) = info
-                    val secretCode = JoinCodeCodec.encodeIp(ip)?.let { JoinCodeCodec.formatCode(it) }
-                    val uri = if (port == DiscoveryCodec.FIXED_GAME_PORT) {
-                        JoinLinkParser.buildCompact(ip, roomCode, currentGameId.name)
-                    } else {
-                        JoinLinkParser.build(ip, port, roomCode, currentGameId.name)
-                    }
-                    _lobbyState.update {
-                        it.copy(
-                            hostIp = ip,
-                            hostPort = port,
-                            joinDeepLinkUri = uri,
-                            secretJoinCode = secretCode
-                        )
-                    }
-                    return@launch
-                }
-                delay(250L)
-            }
-        }
+    fun swapLobbyColorsAsHost() {
+        if (!isHost) return
+        val lobby = _lobbyState.value
+        if (lobby.seats.size < 2) return
+        val swapped = CanonicalColorSync.swapTwoPlayerColors(lobby.seats)
+        updateLobbySeatsAsHost(swapped)
     }
 
-    fun connectDirectLan(
-        ip: String,
-        port: Int = DiscoveryCodec.FIXED_GAME_PORT,
-        targetRoomCode: String = "0000",
-        targetGameId: String = currentGameId.name
-    ) {
-        val cleanIp = ip.trim()
-        if (!JoinLinkParser.isValidIpv4(cleanIp) || port !in 1..65535) {
-            _nearbyState.update {
-                it.copy(
-                    phase = NearbyPhase.ERROR,
-                    errorMessage = "Enter a valid IPv4 address, port, and room code.",
-                    errorAction = ErrorAction.NONE
-                )
-            }
-            return
-        }
-        stopScanning()
-        val fakeRoom = DiscoveredRoom(
-            endpointId = "$cleanIp:$port",
-            roomId = "room_${targetRoomCode.uppercase()}",
-            roomCode = targetRoomCode.uppercase(),
-            hostName = "Host",
-            gameId = targetGameId.uppercase(),
-            transportType = TransportType.LOCAL_LAN,
-            hostIp = cleanIp,
-            hostPort = port
+    fun sendReaction(reaction: QuickReaction): Boolean {
+        val now = clockMs()
+        if (!reactionCooldown.trySend(now)) return false
+        val localSeat = _overlayState.value.localSeatIndex
+        val payload = ReactionPayload(
+            reactionCode = reaction.name,
+            senderSeatIndex = localSeat,
+            sentAtMs = now
         )
-        isHost = false
-        matchActive = false
-        roomId = fakeRoom.roomId
-        roomCode = fakeRoom.roomCode
-        hostEndpointId = fakeRoom.endpointId
-        _nearbyState.update {
-            it.copy(
-                selectedTab = NearbyTab.JOIN,
-                phase = NearbyPhase.CONNECTING,
-                connectingRoom = fakeRoom,
-                errorMessage = null,
-                errorAction = ErrorAction.NONE
-            )
+        showReactionBanner(localSeat, reaction, now)
+        if (isHost) {
+            broadcast(MessageType.REACTION, ProtocolCodec.encodePayload(payload))
+        } else {
+            sendToHost(MessageType.REACTION, ProtocolCodec.encodePayload(payload))
         }
-        when (val t = transport) {
-            is CompositeWifiTransport -> t.connectDirectLan(cleanIp, port, fakeRoom.roomCode, fakeRoom.gameId)
-            is LocalLanTransport -> t.connectDirect(cleanIp, port, fakeRoom.roomCode, fakeRoom.gameId)
-            else -> t?.connectToRoom(fakeRoom, localProfile.displayName)
+        return true
+    }
+
+    private fun showReactionBanner(seatIndex: Int, reaction: QuickReaction, nowMs: Long) {
+        activeReactionJob?.cancel()
+        _overlayState.update {
+            it.copy(activeReaction = ActiveReactionBanner(seatIndex, reaction, nowMs))
         }
-        startConnectTimeout("Could not reach $cleanIp on port $port. Retry or use Wi-Fi Direct.", ErrorAction.TRY_WIFI_DIRECT)
+        if (enableBackgroundTimers) {
+            activeReactionJob = scope.launch {
+                delay(2_200L)
+                _overlayState.update { current ->
+                    if (current.activeReaction?.shownAtMs == nowMs) current.copy(activeReaction = null)
+                    else current
+                }
+            }
+        }
     }
 
     fun joinRoom(room: DiscoveredRoom) {
@@ -515,8 +460,7 @@ class MultiplayerSessionManager(
             )
         }
         t.connectToRoom(room, localProfile.displayName)
-        val fallbackAction = if (currentMode == MatchMode.SAME_WIFI) ErrorAction.TRY_WIFI_DIRECT else ErrorAction.RETRY
-        startConnectTimeout("Could not connect to ${room.hostName}. Check that Create Room is open.", fallbackAction)
+        startConnectTimeout("Could not connect to ${room.hostName}. Check that Create Room is open.", ErrorAction.RETRY)
     }
 
     fun connectPairedBluetoothDevice(device: PairedBluetoothDeviceInfo) {
@@ -549,23 +493,6 @@ class MultiplayerSessionManager(
             startConnectTimeout("Could not connect to ${device.name}. Ask them to tap Create Room first.", ErrorAction.RETRY)
         } else {
             joinRoom(room)
-        }
-    }
-
-    fun switchToWifiDirectOnly() {
-        val t = transport
-        if (t is CompositeWifiTransport) {
-            cancelConnectTimeout()
-            _nearbyState.update {
-                it.copy(
-                    phase = NearbyPhase.SCANNING,
-                    errorMessage = null,
-                    errorAction = ErrorAction.NONE,
-                    connectingRoom = null,
-                    rooms = it.rooms.filter { r -> r.transportType == TransportType.WIFI_STAR }
-                )
-            }
-            t.switchToWifiDirectOnly(currentGameId.name)
         }
     }
 
@@ -682,7 +609,19 @@ class MultiplayerSessionManager(
         transport?.stopAdvertising()
         transport?.stopDiscovery()
 
-        val playerSeats = activeSeats.mapIndexed { idx, s ->
+        val workingSeats = if (isRematchSwapPending && activeSeats.size == 2) {
+            CanonicalColorSync.swapTwoPlayerColors(activeSeats)
+        } else {
+            activeSeats
+        }
+        val swappedToast = if (isRematchSwapPending && activeSeats.size == 2) "Colors swapped" else null
+        isRematchSwapPending = false
+
+        val normalizedSeats = workingSeats.mapIndexed { idx, s ->
+            s.copy(seatIndex = idx, consecutiveTimeouts = 0)
+        }
+        val seatAssignments = CanonicalColorSync.buildAssignments(normalizedSeats)
+        val playerSeats = normalizedSeats.mapIndexed { idx, s ->
             PlayerSeat(
                 seatIndex = idx,
                 name = s.displayName.ifBlank { "Player ${idx + 1}" },
@@ -693,11 +632,6 @@ class MultiplayerSessionManager(
             )
         }
 
-        val normalizedSeats = activeSeats.mapIndexed { idx, s ->
-            s.copy(seatIndex = idx, consecutiveTimeouts = 0)
-        }
-
-        // Update peer seat index mapping cleanly when open seats were skipped
         val ruleConfig = buildRuleConfig(currentGameId, lobby.rules)
         val durationSec = turnDurationFor(currentGameId)
         val deadline = clockMs() + durationSec * 1000L
@@ -707,6 +641,7 @@ class MultiplayerSessionManager(
         integrityMismatch = false
         rollIndexCounter = 0
         matchActive = true
+        currentMatchId = UUID.randomUUID().toString().take(12)
 
         val (initialJson, checksum) = when (currentGameId) {
             GameId.DOTS_AND_BOXES -> {
@@ -753,28 +688,45 @@ class MultiplayerSessionManager(
             }
         }
 
+        val activeSeries = if (_overlayState.value.seriesState.format == lobby.rules.seriesFormat &&
+            !_overlayState.value.seriesState.isSeriesComplete &&
+            _overlayState.value.matchId.isNotBlank()
+        ) {
+            _overlayState.value.seriesState
+        } else {
+            SeriesTracker.start(lobby.rules.seriesFormat)
+        }
+
         _lobbyState.update { it.copy(seats = normalizedSeats) }
         _overlayState.value = MultiplayerGameOverlayState(
             isActive = true,
             isHost = true,
+            matchId = currentMatchId,
             roomCode = roomCode,
             localSeatIndex = 0,
             seats = normalizedSeats,
+            seatAssignments = seatAssignments,
             connectionStatus = ConnectionStatus.CONNECTED,
             verifiedRollsCount = 0,
-            hasIntegrityMismatch = false
+            hasIntegrityMismatch = false,
+            seriesState = activeSeries,
+            toastMessage = swappedToast
         )
 
         val startPayload = StartGamePayload(
             roomId = roomId,
+            matchId = currentMatchId,
             gameId = currentGameId.name,
             rulesJson = ProtocolCodec.encodePayload(lobby.rules),
             initialStateJson = initialJson,
             stateChecksum = checksum,
             seats = normalizedSeats,
+            seatAssignments = seatAssignments,
             turnSeq = 0,
             turnDeadlineMs = deadline,
-            turnDurationSeconds = durationSec
+            turnDurationSeconds = durationSec,
+            turnTimerPreset = lobby.rules.turnTimerPreset,
+            seriesFormat = lobby.rules.seriesFormat
         )
         broadcast(MessageType.START_GAME, ProtocolCodec.encodePayload(startPayload))
 
@@ -1005,6 +957,7 @@ class MultiplayerSessionManager(
 
     fun requestRematch() {
         if (isHost) {
+            isRematchSwapPending = true
             startMatchAsHost()
         } else {
             _overlayState.update { it.copy(rematchStatus = RematchStatus.WAITING_FOR_HOST) }
@@ -1021,6 +974,7 @@ class MultiplayerSessionManager(
             MessageType.REMATCH_ACCEPT,
             ProtocolCodec.encodePayload(RematchPayload(requesterId = localPeerId, acceptedByHost = true))
         )
+        isRematchSwapPending = true
         startMatchAsHost()
     }
 
@@ -1104,22 +1058,14 @@ class MultiplayerSessionManager(
         when (event) {
             is TransportEvent.RoomFound -> {
                 stopScanTimeout()
-                var autoJoinRoom: DiscoveredRoom? = null
                 _nearbyState.update { state ->
                     val merged = RoomDeduplicator.merge(state.rooms, event.room)
-                    val targetCode = state.pendingJoinRoomCode
-                    if (targetCode != null && event.room.roomCode.equals(targetCode, ignoreCase = true) && !event.room.isWrongGame) {
-                        autoJoinRoom = event.room
-                    }
                     state.copy(
                         phase = if (state.phase == NearbyPhase.EMPTY_SCAN) NearbyPhase.SCANNING else state.phase,
                         rooms = merged,
-                        scanTimedOut = false,
-                        showClassicBtHint = false,
-                        pendingJoinRoomCode = if (autoJoinRoom != null) null else state.pendingJoinRoomCode
+                        scanTimedOut = false
                     )
                 }
-                autoJoinRoom?.let { joinRoom(it) }
             }
             is TransportEvent.RoomLost -> {
                 _nearbyState.update { state ->
@@ -1136,7 +1082,7 @@ class MultiplayerSessionManager(
                         protocolVersion = PROTOCOL_VERSION,
                         profile = localProfile,
                         gameId = currentGameId.name,
-                        transportType = transport?.transportType ?: TransportType.WIFI_STAR,
+                        transportType = transport?.transportType ?: TransportType.BLUETOOTH_P2P,
                         requestedRoomId = roomId
                     )
                     sendToEndpoint(event.endpointId, MessageType.HELLO, ProtocolCodec.encodePayload(hello))
@@ -1172,12 +1118,7 @@ class MultiplayerSessionManager(
                 _overlayState.update { it.copy(toastMessage = event.message) }
             }
             is TransportEvent.Notice -> {
-                _nearbyState.update {
-                    it.copy(
-                        noticeMessage = event.message,
-                        usingLocalWifiFallback = it.usingLocalWifiFallback || event.message.contains("local Wi-Fi", ignoreCase = true)
-                    )
-                }
+                _nearbyState.update { it.copy(noticeMessage = event.message) }
             }
         }
     }
@@ -1241,6 +1182,35 @@ class MultiplayerSessionManager(
             MessageType.PING -> handlePing(endpointId, env)
             MessageType.PONG -> handlePong(env.senderId)
             MessageType.RECONNECT_REQ -> if (isHost) handleReconnectReq(endpointId, env)
+            MessageType.RESUME_MATCH_REQ -> if (isHost) handleResumeMatchReq(endpointId, env)
+            MessageType.REACTION -> {
+                val r = ProtocolCodec.decodePayload<ReactionPayload>(env.payloadJson) ?: return
+                val parsed = QuickReaction.fromCode(r.reactionCode) ?: return
+                showReactionBanner(r.senderSeatIndex, parsed, clockMs())
+                if (isHost) {
+                    broadcast(MessageType.REACTION, ProtocolCodec.encodePayload(r))
+                }
+            }
+            MessageType.AVATAR_REQUEST -> {
+                val req = ProtocolCodec.decodePayload<AvatarRequestPayload>(env.payloadJson) ?: return
+                val bytes = localAvatarBytesProvider() ?: return
+                if (AvatarChunker.shortSha256(bytes).equals(req.hash, ignoreCase = true)) {
+                    sendAvatarChunksToEndpoint(endpointId, bytes)
+                }
+            }
+            MessageType.AVATAR_CHUNK -> {
+                val chunk = ProtocolCodec.decodePayload<AvatarChunkPayload>(env.payloadJson) ?: return
+                val reassembler = avatarReassemblers.getOrPut(chunk.hash) {
+                    AvatarChunker.Reassembler(chunk.hash, chunk.totalChunks)
+                }
+                if (reassembler.addChunk(chunk.index, chunk.dataBase64)) {
+                    val verified = reassembler.buildVerifiedOrNull()
+                    avatarReassemblers.remove(chunk.hash)
+                    if (verified != null) {
+                        onPeerAvatarReceived(chunk.hash, verified)
+                    }
+                }
+            }
             MessageType.LEAVE -> if (isHost) handleLeave(endpointId, env)
             MessageType.HOST_CLOSING -> if (!isHost) {
                 _lobbyState.update { it.copy(hostDisconnected = true) }
@@ -1270,6 +1240,44 @@ class MultiplayerSessionManager(
                 detachTransport()
                 _events.tryEmit(SessionEvent.Kicked("Removed from room"))
             }
+        }
+    }
+
+    private fun handleResumeMatchReq(endpointId: String, env: MultiplayerEnvelope) {
+        val req = ProtocolCodec.decodePayload<ResumeMatchReqPayload>(env.payloadJson) ?: return
+        peerIdToEndpoint[req.peerId] = endpointId
+        endpointToPeerId[endpointId] = req.peerId
+        lastPongMsByPeer[req.peerId] = clockMs()
+        if (matchActive) {
+            sendSnapshotToEndpoint(endpointId)
+        }
+    }
+
+    private fun requestMissingPeerAvatars(seats: List<LobbySeatDto>) {
+        val targetEndpoint = hostEndpointId
+        for (seat in seats) {
+            if (seat.peerId == localPeerId) continue
+            val hash = seat.avatarHash?.takeIf { it.isNotBlank() } ?: continue
+            if (!hasPeerAvatarCached(hash)) {
+                val ep = if (isHost) peerIdToEndpoint[seat.peerId] else targetEndpoint
+                if (ep != null) {
+                    sendToEndpoint(ep, MessageType.AVATAR_REQUEST, ProtocolCodec.encodePayload(AvatarRequestPayload(hash)))
+                }
+            }
+        }
+    }
+
+    private fun sendAvatarChunksToEndpoint(endpointId: String, bytes: ByteArray) {
+        val chunks = AvatarChunker.split(bytes)
+        for (chunk in chunks) {
+            val payload = AvatarChunkPayload(
+                hash = chunk.hash,
+                index = chunk.index,
+                totalChunks = chunk.totalChunks,
+                dataBase64 = chunk.dataBase64
+            )
+            val envBytes = ProtocolCodec.encode(nextEnvelope(MessageType.AVATAR_CHUNK, ProtocolCodec.encodePayload(payload))) ?: continue
+            transport?.sendLowPriorityBytes(endpointId, envBytes)
         }
     }
 
@@ -1380,7 +1388,7 @@ class MultiplayerSessionManager(
             roomCode = welcome.roomCode,
             gameId = runCatching { GameId.valueOf(welcome.gameId) }.getOrDefault(currentGameId),
             matchMode = currentMode,
-            transportType = transport?.transportType ?: TransportType.WIFI_STAR,
+            transportType = transport?.transportType ?: TransportType.BLUETOOTH_P2P,
             isHost = false,
             localPeerId = localPeerId,
             localSeatIndex = welcome.assignedSeatIndex.coerceAtLeast(0),
@@ -1459,13 +1467,17 @@ class MultiplayerSessionManager(
         _overlayState.value = MultiplayerGameOverlayState(
             isActive = true,
             isHost = false,
+            matchId = start.matchId,
             roomCode = roomCode,
             localSeatIndex = mySeatIndex,
             seats = start.seats,
+            seatAssignments = start.seatAssignments.ifEmpty { CanonicalColorSync.buildAssignments(start.seats) },
             connectionStatus = ConnectionStatus.CONNECTED,
             verifiedRollsCount = 0,
-            hasIntegrityMismatch = false
+            hasIntegrityMismatch = false,
+            seriesState = SeriesTracker.start(start.seriesFormat)
         )
+        requestMissingPeerAvatars(start.seats)
         startTurnTimerLoop()
         _events.tryEmit(SessionEvent.MatchStarted(gameId))
     }
@@ -2135,16 +2147,21 @@ class MultiplayerSessionManager(
         reconnectCountdownJob?.cancel()
         reconnectCountdownJob = scope.launch {
             var remaining = (RECONNECT_TIMEOUT_MS / 1000L).toInt()
+            var nextRetryInSec = 1
+            var retryCooldown = 0
             while (remaining > 0 && isActive) {
                 _overlayState.update { it.copy(reconnectingSecondsLeft = remaining) }
-                if (hostEndpointId != null) {
+                if (hostEndpointId != null && retryCooldown <= 0) {
                     sendToHost(
                         MessageType.RECONNECT_REQ,
                         ProtocolCodec.encodePayload(ReconnectReqPayload(localPeerId, lastAppliedHostSeq, localProfile))
                     )
+                    retryCooldown = nextRetryInSec
+                    nextRetryInSec = (nextRetryInSec * 2).coerceAtMost(4)
                 }
                 delay(1_000L)
                 remaining--
+                retryCooldown--
             }
             if (isActive && _overlayState.value.reconnectingSecondsLeft != null) {
                 _overlayState.update { it.copy(reconnectingSecondsLeft = null, hostDisconnected = true) }

@@ -8,6 +8,7 @@ import com.example.core.engine.RuleConfig
 import com.example.core.engine.SeatKind
 import com.example.core.engine.TurnPhase
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -174,7 +175,7 @@ class SholoGutiEngineTest {
         val moved = engine.applyMove(base, 0, chosen).newState
         val restored = engine.deserialize(engine.serialize(moved))
         assertEquals(engine.stateChecksum(moved), engine.stateChecksum(restored))
-        assertTrue(engine.canUndo(restored, MatchMode.COMPUTER))
+        assertFalse(engine.canUndo(restored, MatchMode.COMPUTER))
         val undone = engine.undo(restored)
         assertNotNull(undone)
         assertEquals(TurnPhase.WAITING_FOR_MOVE, undone!!.phase)

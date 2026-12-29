@@ -39,9 +39,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Lightbulb
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Vibration
@@ -86,12 +89,18 @@ import com.example.R
 import com.example.app.session.ActiveResultSummary
 import com.example.core.engine.GameId
 import com.example.data.AppSettings
+import com.example.data.AvatarFrameStyle
+import com.example.data.BoardThemeId
+import com.example.data.ChessPieceSetId
+import com.example.data.DiceStyleId
+import com.example.data.MatchReplayRecord
 import com.example.data.PlayerProfile
 import com.example.data.StatsState
 import com.example.ui.components.BnCardGradient
 import com.example.ui.components.GameArtworkIcon
 import com.example.ui.components.GoldOutlinedButton
 import com.example.ui.components.GoldPrimaryButton
+import com.example.ui.components.MiniRulesDemo
 import com.example.ui.components.OptionIconTile
 import com.example.ui.components.PlayerAvatar
 import com.example.ui.components.ScreenHeader
@@ -122,6 +131,7 @@ fun PausedScreen(
     onLeaveMultiplayer: (() -> Unit)? = null,
     onChessResign: (() -> Unit)? = null,
     onChessOfferDraw: (() -> Unit)? = null,
+    batterySaverEnabled: Boolean = false,
 ) {
     var showRules by remember { mutableStateOf(false) }
     var showRestartConfirm by remember { mutableStateOf(false) }
@@ -283,7 +293,12 @@ fun PausedScreen(
                     style = MaterialTheme.typography.titleLarge,
                     color = BnGold,
                 )
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(12.dp))
+                MiniRulesDemo(
+                    gameId = activeGameId ?: GameId.DOTS_AND_BOXES,
+                    batterySaverEnabled = batterySaverEnabled,
+                )
+                Spacer(modifier = Modifier.height(12.dp))
                 rules.forEachIndexed { idx, res ->
                     Row(
                         modifier = Modifier.padding(vertical = 6.dp),
@@ -442,8 +457,17 @@ fun ResultScreen(
     rematchEnabled: Boolean = true,
     rematchNote: String? = null,
     onOpenSettings: () -> Unit = {},
+    winReasonText: String? = null,
+    seriesText: String? = null,
+    isSeriesChampion: Boolean = false,
+    rivalryText: String? = null,
+    unlockedAchievementTitles: List<String> = emptyList(),
+    batterySaverEnabled: Boolean = false,
+    onViewBoard: (() -> Unit)? = null,
+    onReplay: (() -> Unit)? = null,
+    onShareResult: (() -> Unit)? = null,
 ) {
-    val reducedMotion = rememberReducedMotion()
+    val reducedMotion = rememberReducedMotion() || batterySaverEnabled
     val winnerColor = summary?.let { SeatColors[it.winnerColorIndex.mod(SeatColors.size)] } ?: BnGold
     val isDraw = summary == null || summary.outcome.isDraw
 
@@ -513,6 +537,31 @@ fun ResultScreen(
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (onShareResult != null) {
+                    androidx.compose.material3.IconButton(
+                        onClick = onShareResult,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("result_share_button"),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF141D26))
+                                .border(1.dp, Color(0xFF26323E), CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Share,
+                                contentDescription = stringResource(R.string.share_result),
+                                tint = BnGold,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                }
                 SettingsGearButton(
                     onClick = onOpenSettings,
                     tag = "result_settings_icon_button",
@@ -544,6 +593,74 @@ fun ResultScreen(
                     color = BnGold,
                     textAlign = TextAlign.Center,
                 )
+                if (!winReasonText.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = winReasonText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = BnTextSecondary,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.testTag("result_win_reason"),
+                    )
+                }
+                if (isSeriesChampion) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = BnGold.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, BnGold.copy(alpha = 0.75f)),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.series_champion),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = BnGold,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp),
+                        )
+                    }
+                }
+                if (!seriesText.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = seriesText,
+                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                        color = BnTextPrimary,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+                if (!rivalryText.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = rivalryText,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = BnTextSecondary,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.testTag("result_rivalry_line"),
+                    )
+                }
+                if (unlockedAchievementTitles.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = BnSurface,
+                        border = BorderStroke(1.dp, BnGold.copy(alpha = 0.65f)),
+                        modifier = Modifier.testTag("result_achievement_banner"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(Icons.Rounded.EmojiEvents, contentDescription = null, tint = BnGold, modifier = Modifier.size(16.dp))
+                            Text(
+                                text = "Unlocked: ${unlockedAchievementTitles.joinToString(", ")}",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = BnGold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
                 Spacer(modifier = Modifier.height(18.dp))
 
                 Row(
@@ -734,6 +851,27 @@ fun ResultScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
             Column(modifier = Modifier.widthIn(max = 420.dp)) {
+                if (onViewBoard != null || onReplay != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        if (onViewBoard != null) {
+                            GoldOutlinedButton(
+                                label = stringResource(R.string.view_board),
+                                onClick = onViewBoard,
+                                modifier = Modifier.weight(1f).testTag("result_view_board_button"),
+                            )
+                        }
+                        if (onReplay != null) {
+                            GoldOutlinedButton(
+                                label = stringResource(R.string.replay_button),
+                                onClick = onReplay,
+                                modifier = Modifier.weight(1f).testTag("result_replay_button"),
+                            )
+                        }
+                    }
+                }
                 GoldPrimaryButton(
                     label = rematchLabelOverride ?: stringResource(R.string.rematch),
                     enabled = rematchEnabled,
@@ -770,6 +908,16 @@ fun SettingsScreen(
     onToggleMoveHints: () -> Unit,
     onToggleColorBlind: () -> Unit,
     isLiveMultiplayer: Boolean = false,
+    stats: StatsState = StatsState(),
+    replays: List<MatchReplayRecord> = emptyList(),
+    onSelectFrameStyle: (AvatarFrameStyle) -> Unit = {},
+    onVolumeChange: (Int) -> Unit = {},
+    onPreviewVolumeTick: () -> Unit = {},
+    onToggleBatterySaver: () -> Unit = {},
+    onSelectBoardTheme: (BoardThemeId) -> Unit = {},
+    onSelectDiceStyle: (DiceStyleId) -> Unit = {},
+    onSelectChessPieceSet: (ChessPieceSetId) -> Unit = {},
+    onOpenReplay: (MatchReplayRecord) -> Unit = {},
 ) {
     val onLabel = stringResource(R.string.state_on)
     val offLabel = stringResource(R.string.state_off)
@@ -867,6 +1015,7 @@ fun SettingsScreen(
                                 ringColor = SeatColors[profile.preferredColorIndex.mod(SeatColors.size)],
                                 avatarBitmap = avatarBitmap,
                                 styleIndex = profile.avatarStyleIndex,
+                                frameStyle = profile.frameStyle,
                                 size = 64.dp,
                                 contentDescription = stringResource(R.string.profile_avatar_desc),
                             )
@@ -982,6 +1131,11 @@ fun SettingsScreen(
                             color = SeatCoral,
                         )
                     }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    AvatarFrameSelector(
+                        selected = profile.frameStyle,
+                        onSelect = onSelectFrameStyle,
+                    )
                 }
             }
 
@@ -994,6 +1148,14 @@ fun SettingsScreen(
                 active = settings.soundEnabled,
                 onClick = onToggleSound,
                 modifier = Modifier.testTag("setting_sound"),
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+
+            VolumeSliderRow(
+                volumePercent = settings.volumePercent,
+                soundEnabled = settings.soundEnabled,
+                onVolumeChange = onVolumeChange,
+                onPreviewTick = onPreviewVolumeTick,
             )
             Spacer(modifier = Modifier.height(12.dp))
 
@@ -1034,6 +1196,37 @@ fun SettingsScreen(
                 active = settings.colorBlindMarksEnabled,
                 onClick = onToggleColorBlind,
                 modifier = Modifier.testTag("setting_color_blind"),
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+
+            SettingToggleRow(
+                icon = Icons.Rounded.BatterySaver,
+                title = stringResource(R.string.battery_saver_title),
+                value = if (settings.batterySaverEnabled) onLabel else offLabel,
+                active = settings.batterySaverEnabled,
+                onClick = onToggleBatterySaver,
+                modifier = Modifier.testTag("setting_battery_saver"),
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+
+            ThemesAndStylesSection(
+                settings = settings,
+                stats = stats,
+                onSelectBoardTheme = onSelectBoardTheme,
+                onSelectDiceStyle = onSelectDiceStyle,
+                onSelectChessPieceSet = onSelectChessPieceSet,
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+
+            MatchStatsSection(stats = stats)
+            Spacer(modifier = Modifier.height(16.dp))
+
+            AchievementsSection(stats = stats)
+            Spacer(modifier = Modifier.height(16.dp))
+
+            MatchHistorySection(
+                replays = replays,
+                onOpenReplay = onOpenReplay,
             )
 
             Spacer(modifier = Modifier.height(22.dp))

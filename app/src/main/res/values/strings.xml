@@ -54,9 +54,8 @@
     <!-- Mode screen -->
     <string name="mode_computer">Computer</string>
     <string name="mode_pass_play">Pass &amp; Play</string>
-    <string name="mode_same_wifi">Same Wi-Fi</string>
     <string name="mode_bluetooth">Bluetooth</string>
-    <string name="mode_wifi_note">No internet needed</string>
+    <string name="mode_bt_note">Direct phone link · No internet</string>
     <string name="rules_preset">Rules preset</string>
     <string name="preset_classic">Classic</string>
 
@@ -154,62 +153,49 @@
     <string name="sholo_rules_3">After a capture, you may chain more straight jumps in different directions on the same turn.</string>
     <string name="sholo_rules_4">Capture all opponent beads (or block every legal move) to win. 100 quiet plies end in a draw.</string>
 
-    <!-- Offline Multiplayer (Nearby & Lobby) -->
-    <string name="nearby_title">Nearby</string>
-    <string name="nearby_subtitle_wifi">Same Wi-Fi · No internet needed</string>
-    <string name="nearby_subtitle_bt">Bluetooth · Direct link</string>
-    <string name="nearby_local_wifi_notice">Using local Wi-Fi link</string>
-    <string name="nearby_host_game">Host a game</string>
+    <!-- Offline Multiplayer (Bluetooth & Lobby) -->
+    <string name="bluetooth_title">Bluetooth</string>
+    <string name="bluetooth_subtitle">Direct link · Zero internet needed</string>
+    <string name="nearby_title">Bluetooth</string>
+    <string name="nearby_subtitle_bt">Direct link · Zero internet needed</string>
     <string name="nearby_join">Join</string>
     <string name="nearby_room_label">Room %1$s</string>
-    <string name="nearby_scanning">Looking for nearby rooms…</string>
-    <string name="nearby_empty_title">No rooms found</string>
-    <string name="nearby_empty_body">Make sure the host phone is on this screen or start your own room.</string>
-    <string name="nearby_scan_again">Scan again</string>
     <string name="nearby_connecting">Connecting to %1$s…</string>
-    <string name="nearby_permission_title">Allow nearby access</string>
-    <string name="nearby_permission_body">BoardNest needs nearby device permission to discover phones around you without internet.</string>
+    <string name="nearby_permission_title">Allow Bluetooth access</string>
+    <string name="nearby_permission_body">BoardNest needs Bluetooth permission to connect directly with a nearby phone without internet.</string>
     <string name="nearby_allow">Allow</string>
-    <string name="nearby_permission_denied_body">Permission is turned off. Open app settings to enable nearby devices.</string>
     <string name="nearby_open_settings">Open Settings</string>
     <string name="nearby_bt_off_title">Bluetooth is off</string>
     <string name="nearby_bt_off_body">Turn on Bluetooth to find and join a nearby match.</string>
     <string name="nearby_turn_on_bt">Turn on Bluetooth</string>
-    <string name="nearby_wifi_off_title">Wi-Fi is off</string>
-    <string name="nearby_wifi_off_body">Turn on Wi-Fi to connect phones without internet.</string>
-    <string name="nearby_turn_on_wifi">Turn on Wi-Fi</string>
-    <string name="nearby_preview_lobby">Preview lobby</string>
     <string name="nearby_tab_host">Create Room (Host)</string>
     <string name="nearby_tab_join">Join Room</string>
-    <string name="nearby_host_explainer">Start a room and share the code or QR with friends nearby.</string>
-    <string name="nearby_wifi_tip">Connect both phones to the same Wi-Fi or turn on a hotspot</string>
+    <string name="nearby_pill_permissions">Permissions</string>
+    <string name="nearby_pill_bluetooth">Bluetooth</string>
+    <string name="nearby_pill_location">Location</string>
     <string name="nearby_preflight_permissions">Permissions</string>
-    <string name="nearby_preflight_wifi">Wi-Fi</string>
     <string name="nearby_preflight_bluetooth">Bluetooth</string>
     <string name="nearby_preflight_location">Location</string>
-    <string name="nearby_location_required_note">Required by Android for nearby scanning</string>
     <string name="nearby_turn_on_location">Turn on Location</string>
-    <string name="nearby_status_ready">Ready</string>
-    <string name="nearby_status_off">Off</string>
-    <string name="nearby_status_missing">Needed</string>
     <string name="nearby_retry">Retry</string>
-    <string name="nearby_switch_game_to_join">Switch to %1$s to join</string>
-    <string name="nearby_manual_ip_title">Join with IP &amp; Room</string>
-    <string name="nearby_manual_ip_hint">Host IP address</string>
-    <string name="nearby_manual_port_hint">Port</string>
-    <string name="nearby_manual_room_hint">Room code</string>
-    <string name="nearby_manual_connect">Connect</string>
-    <string name="nearby_manual_invalid">Enter a valid IPv4 address, port, and room code.</string>
-    <string name="nearby_import_qr">Import QR photo</string>
-    <string name="nearby_qr_not_found">No room QR code found in that image.</string>
-    <string name="nearby_paired_devices">Paired devices</string>
-    <string name="nearby_paired_empty">No paired phones found. Pair in Bluetooth settings first.</string>
-    <string name="nearby_try_classic_bt">Try Bluetooth direct link</string>
-    <string name="nearby_classic_bt_banner">Nearby timed out. Pair both phones in Bluetooth settings or try a direct link.</string>
-    <string name="nearby_copy">Copy</string>
-    <string name="nearby_copied">Copied</string>
-    <string name="nearby_join_qr_title">Scan or copy to join</string>
-    <string name="nearby_local_address_label">IP %1$s · Port %2$d</string>
+    <string name="bt_tap_photo_hint">Tap avatar to set photo</string>
+    <string name="bt_host_fallback">Host</string>
+    <string name="bt_host_title">Waiting for an opponent</string>
+    <string name="bt_host_hint">Keep this screen open so the other phone can connect directly over Bluetooth.</string>
+    <string name="bt_create_room_cta">Create Room</string>
+    <string name="bt_already_paired_host">Already paired? Start listening</string>
+    <string name="bt_connecting_to">Connecting to %1$s…</string>
+    <string name="bt_scan_nearby_phones">Find unpaired phones</string>
+    <string name="bt_scanning_phones">Searching phones…</string>
+    <string name="bt_refresh_devices">Refresh devices</string>
+    <string name="bt_phones_header">Phones</string>
+    <string name="bt_no_phones_yet">No paired phones found yet. Tap Find unpaired phones or pair in Bluetooth settings.</string>
+    <string name="bt_show_other_devices">Show other devices (%1$d)</string>
+    <string name="bt_hide_other_devices">Hide other devices</string>
+    <string name="bt_nearby_unpaired">Nearby unpaired phone</string>
+    <string name="bt_join_device">Join</string>
+    <string name="swap_colors">Swap Colors</string>
+    <string name="colors_swapped">Colors swapped</string>
 
     <!-- Lobby -->
     <string name="lobby_role_host">Host</string>
@@ -310,24 +296,8 @@
     <string name="chess_rules_3">Games end in a draw by stalemate, threefold repetition, 50-move rule, insufficient material, or agreed draw.</string>
     <string name="chess_rules_4">Clocks pause automatically when you open Pause, Settings, or leave the app during offline matches.</string>
 
-    <!-- Streamlined Offline Multiplayer -->
-    <string name="nearby_secret_code_label">Secret Code</string>
-    <string name="nearby_copy_code">Copy code</string>
-    <string name="nearby_scan_qr_btn">Scan QR</string>
-    <string name="nearby_enter_code_btn">Enter code</string>
-    <string name="nearby_code_input_label">Room code, Secret code, or IP</string>
-    <string name="nearby_code_input_hint">e.g. 4821, A7K9-M2P4, or 192.168.43.1</string>
-    <string name="nearby_code_join_btn">Join</string>
-    <string name="nearby_find_unpaired_phones">Find unpaired phones</string>
-    <string name="nearby_scanning_phones">Searching nearby phones…</string>
-    <string name="nearby_paired_phones">Phones</string>
-    <string name="nearby_paired_phones_empty">No paired phones found yet. Tap Find unpaired phones or pair in Bluetooth settings.</string>
-    <string name="nearby_show_other_devices">Show other devices (%1$d)</string>
-    <string name="nearby_hide_other_devices">Hide other devices</string>
+    <!-- Streamlined Bluetooth Multiplayer -->
     <string name="nearby_bt_host_tip">Keep this screen open — waiting for opponent</string>
-    <string name="nearby_wifi_helps_note">Wi-Fi helps faster pairing</string>
-    <string name="nearby_wifi_direct_tip">Works with or without a router — no internet needed</string>
-    <string name="nearby_use_wifi_direct">Use Wi-Fi Direct</string>
     <string name="mp_sync_delayed">Sync delayed</string>
     <string name="mp_retrying_sync">Retrying sync…</string>
     <string name="mp_leave">Leave</string>
@@ -351,4 +321,48 @@
     <string name="ttt_rules_2">Classic mode fills up to nine cells and ends in a draw if no one lines up three.</string>
     <string name="ttt_rules_3">Twist mode allows at most three marks per player. Placing a fourth vanishes your oldest mark before checking for a win.</string>
     <string name="ttt_rules_4">Each turn has a 15-second timer. First mover alternates on every rematch.</string>
+
+    <!-- Avatar Cropper, Frames & Turn Cues -->
+    <string name="crop_photo_title">Crop Photo</string>
+    <string name="crop_photo_hint">Pinch to zoom and drag to center your face</string>
+    <string name="crop_rotate_90">Rotate 90°</string>
+    <string name="avatar_frame_title">Avatar Frame</string>
+    <string name="see_result">See Result</string>
+    <string name="view_board">View Board</string>
+    <string name="share_result">Share Result</string>
+    <string name="your_turn_alert">Your turn</string>
+    <string name="opponent_turn_pill">%1$s\'s turn</string>
+    <string name="quick_reactions">Quick reactions</string>
+
+    <!-- Audio, Themes, Battery Saver & Stats -->
+    <string name="sound_volume_title">Sound Volume</string>
+    <string name="battery_saver_title">Battery Saver</string>
+    <string name="battery_saver_subtitle">Reduces animations and glow effects</string>
+    <string name="themes_and_styles_title">Themes &amp; Styles</string>
+    <string name="board_theme_label">Board Theme</string>
+    <string name="dice_style_label">Ludo Dice</string>
+    <string name="chess_set_label">Chess Pieces</string>
+    <string name="stats_title">Match Stats</string>
+    <string name="stats_played">Played</string>
+    <string name="stats_won">Won</string>
+    <string name="stats_lost">Lost</string>
+    <string name="stats_draw">Draw</string>
+    <string name="stats_streak">Streak</string>
+    <string name="stats_best_streak">Best</string>
+    <string name="achievements_title">Achievements</string>
+    <string name="match_history_title">Match History</string>
+    <string name="replay_button">Replay</string>
+    <string name="replay_title">Match Replay</string>
+    <string name="pick_for_me">Pick for me</string>
+    <string name="pick_for_me_title">Play %1$s?</string>
+    <string name="pick_for_me_spin_again">Spin again</string>
+    <string name="play_now">Play</string>
+    <string name="match_format_label">Match Format</string>
+    <string name="turn_timer_label">Turn Timer</string>
+    <string name="series_champion">Series Champion</string>
+    <string name="next_game">Next Game</string>
+    <string name="new_series">New Series</string>
+    <string name="saved_guests_label">Recent players</string>
+    <string name="bt_resume_reconnect">Reconnect Bluetooth</string>
+    <string name="bt_resume_finish_ai">Finish vs Computer</string>
 </resources>

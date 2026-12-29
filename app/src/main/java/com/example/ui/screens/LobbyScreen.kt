@@ -70,8 +70,8 @@ import com.example.multiplayer.protocol.LobbyRulesDto
 import com.example.multiplayer.protocol.LobbySeatDto
 import com.example.multiplayer.protocol.SeatRole
 import com.example.multiplayer.session.AvatarBitmapDecoder
+import androidx.compose.material.icons.rounded.SwapHoriz
 import com.example.multiplayer.session.LobbyUiState
-import com.example.multiplayer.transport.QrCodeUtil
 import com.example.ui.components.BnCardGradient
 import com.example.ui.components.GameArtworkIcon
 import com.example.ui.components.GoldOutlinedButton
@@ -103,6 +103,7 @@ fun LobbyScreen(
     onToggleReady: () -> Unit,
     onUpdateRules: (LobbyRulesDto) -> Unit,
     onStartMatch: () -> Unit,
+    onSwapColors: () -> Unit = {},
     onUpdateProfileName: (String) -> Unit,
     onPhotoPicked: (android.net.Uri) -> Unit,
     onOpenSettings: () -> Unit = {},
@@ -184,17 +185,30 @@ fun LobbyScreen(
                 }
             }
 
-            val deepLink = lobby.joinDeepLinkUri
-            if (lobby.isHost && !deepLink.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(10.dp))
-                HostQrShareCard(
-                    deepLinkUri = deepLink,
-                    roomCode = lobby.roomCode,
-                    secretJoinCode = lobby.secretJoinCode,
-                    hostIp = lobby.hostIp,
-                )
-            } else if (lobby.isHost && lobby.matchMode == com.example.core.engine.MatchMode.BLUETOOTH) {
-                Spacer(modifier = Modifier.height(10.dp))
+            if (lobby.isHost && lobby.maxSeats == 2 && lobby.seats.size >= 2) {
+                Spacer(modifier = Modifier.height(8.dp))
+                TextButton(
+                    onClick = onSwapColors,
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("lobby_swap_colors_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SwapHoriz,
+                        contentDescription = stringResource(R.string.swap_colors),
+                        tint = BnGold,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.swap_colors),
+                        color = BnGold,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+            if (lobby.isHost) {
+                Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = stringResource(R.string.nearby_bt_host_tip),
                     style = MaterialTheme.typography.bodySmall,
@@ -556,125 +570,6 @@ private fun RulesSection(
                     }
                 }
                 else -> Unit
-            }
-        }
-    }
-}
-
-@Composable
-private fun HostQrShareCard(
-    deepLinkUri: String,
-    roomCode: String,
-    secretJoinCode: String?,
-    hostIp: String?,
-) {
-    val context = LocalContext.current
-    var copied by remember { mutableStateOf(false) }
-    val qrBitmap = remember(deepLinkUri) {
-        QrCodeUtil.generateQrBitmap(deepLinkUri, sizePx = 420)
-    }
-
-    LaunchedEffect(copied) {
-        if (copied) {
-            delay(1400L)
-            copied = false
-        }
-    }
-
-    val copyPayload = when {
-        !secretJoinCode.isNullOrBlank() -> secretJoinCode
-        !hostIp.isNullOrBlank() -> hostIp
-        else -> roomCode
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(BnCardGradient)
-            .cardTopHighlight(16.dp)
-            .border(1.dp, BnGold.copy(alpha = 0.40f), RoundedCornerShape(16.dp))
-            .padding(14.dp)
-            .testTag("lobby_qr_card"),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(
-            text = stringResource(R.string.nearby_join_qr_title),
-            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-            color = BnGold,
-        )
-        if (qrBitmap != null) {
-            Spacer(modifier = Modifier.height(10.dp))
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color.White)
-                    .padding(10.dp),
-            ) {
-                Image(
-                    bitmap = qrBitmap.asImageBitmap(),
-                    contentDescription = stringResource(R.string.nearby_join_qr_title),
-                    modifier = Modifier.size(164.dp),
-                )
-            }
-        }
-        Spacer(modifier = Modifier.height(10.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            SelectionContainer(modifier = Modifier.weight(1f)) {
-                Column {
-                    if (!secretJoinCode.isNullOrBlank()) {
-                        Text(
-                            text = "${stringResource(R.string.nearby_secret_code_label)}: $secretJoinCode",
-                            style = MaterialTheme.typography.titleSmall.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontFeatureSettings = "tnum",
-                            ),
-                            color = BnTextPrimary,
-                        )
-                    }
-                    Text(
-                        text = if (!hostIp.isNullOrBlank()) {
-                            "${stringResource(R.string.nearby_room_label, roomCode)} · $hostIp"
-                        } else {
-                            stringResource(R.string.nearby_room_label, roomCode)
-                        },
-                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                        color = BnTextSecondary,
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            Row(
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(BnSurfaceElevated)
-                    .border(1.dp, BnGold.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
-                    .clickable {
-                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                        cm?.setPrimaryClip(ClipData.newPlainText("BoardNest Code", copyPayload))
-                        copied = true
-                    }
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
-                    .testTag("lobby_copy_address_btn"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                Icon(
-                    imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                    contentDescription = null,
-                    tint = if (copied) SeatEmerald else BnGold,
-                    modifier = Modifier.size(15.dp),
-                )
-                Text(
-                    text = stringResource(if (copied) R.string.nearby_copied else R.string.nearby_copy),
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = if (copied) SeatEmerald else BnGold,
-                )
             }
         }
     }

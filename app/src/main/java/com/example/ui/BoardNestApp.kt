@@ -73,6 +73,16 @@ import com.example.ui.screens.SplashScreen
 import com.example.ui.screens.TicTacToeScreen
 import com.example.ui.screens.WaitingForHostPill
 import com.example.ui.theme.BoardNestTheme
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import com.example.core.engine.SeriesFormat
+import com.example.core.engine.TurnTimerPreset
+import com.example.core.engine.WinReason
+import com.example.data.MatchReplayRecord
+import com.example.ui.screens.ReplayScreen
+import com.example.ui.share.ResultShareCardRenderer
+import com.example.ui.share.ShareCardData
+import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 
 @Serializable data object SplashRoute
@@ -91,6 +101,7 @@ import kotlinx.serialization.Serializable
 @Serializable data object PausedRoute
 @Serializable data object ResultRoute
 @Serializable data object SettingsRoute
+@Serializable data object ReplayRoute
 
 private fun routeForGame(gameId: GameId): Any = when (gameId) {
     GameId.LUDO -> LudoGameRoute
@@ -104,12 +115,11 @@ private fun routeForGame(gameId: GameId): Any = when (gameId) {
 @Composable
 fun BoardNestApp(
     viewModel: BoardNestViewModel = viewModel(),
-    pendingJoinUri: Uri? = null,
-    onJoinUriConsumed: () -> Unit = {},
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val profile by viewModel.profile.collectAsStateWithLifecycle()
     val avatarBitmap by viewModel.avatarBitmap.collectAsStateWithLifecycle()
+    val pendingCropBitmap by viewModel.pendingCropBitmap.collectAsStateWithLifecycle()
     val profileError by viewModel.profileError.collectAsStateWithLifecycle()
     val savedMatch by viewModel.savedMatch.collectAsStateWithLifecycle()
     val setup by viewModel.setup.collectAsStateWithLifecycle()
@@ -122,6 +132,9 @@ fun BoardNestApp(
     val ticTacToeSession by viewModel.ticTacToeSession.collectAsStateWithLifecycle()
     val lastResult by viewModel.lastResult.collectAsStateWithLifecycle()
     val stats by viewModel.stats.collectAsStateWithLifecycle()
+    val savedGuests by viewModel.savedGuests.collectAsStateWithLifecycle()
+    val replays by viewModel.replays.collectAsStateWithLifecycle()
+    val bluetoothResume by viewModel.bluetoothResume.collectAsStateWithLifecycle()
     val isMpActive by viewModel.isMultiplayerActive.collectAsStateWithLifecycle()
     val nearbyState by viewModel.nearbyState.collectAsStateWithLifecycle()
     val lobbyState by viewModel.lobbyState.collectAsStateWithLifecycle()
@@ -154,19 +167,13 @@ fun BoardNestApp(
 
     BoardNestTheme {
         val navController = rememberNavController()
-        val reducedMotion = rememberReducedMotion()
+        val reducedMotion = rememberReducedMotion() || settings.batterySaverEnabled
+        val context = LocalContext.current
+        val appScope = rememberCoroutineScope()
         var autoPausedForSettings by remember { mutableStateOf(false) }
-
-        LaunchedEffect(pendingJoinUri) {
-            val uri = pendingJoinUri ?: return@LaunchedEffect
-            val handled = viewModel.handleJoinDeepLink(uri.toString())
-            if (handled) {
-                navController.navigate(NearbyRoute) {
-                    launchSingleTop = true
-                }
-            }
-            onJoinUriConsumed()
-        }
+        var selectedReplay by remember { mutableStateOf<MatchReplayRecord?>(null) }
+        var selectedSeriesFormat by remember { mutableStateOf(SeriesFormat.SINGLE) }
+        var selectedTimerPreset by remember { mutableStateOf(TurnTimerPreset.NORMAL) }
 
         val openSettings: (Boolean) -> Unit = { fromActiveGame ->
             viewModel.playTap()
@@ -338,6 +345,24 @@ fun BoardNestApp(
                     HomeScreen(
                         savedMatch = savedMatch,
                         settings = settings,
+                        bluetoothResume = bluetoothResume,
+                        onReconnectBluetoothResume = {
+                            bluetoothResume?.let { rec ->
+                                viewModel.selectGame(rec.gameId)
+                                viewModel.selectMode(MatchMode.BLUETOOTH)
+                                viewModel.openNearbySession()
+                                navController.navigate(NearbyRoute) { launchSingleTop = true }
+                            }
+                        },
+                        onFinishBluetoothResumeVsAi = {
+                            bluetoothResume?.let { rec ->
+                                viewModel.selectGame(rec.gameId)
+                                viewModel.selectMode(MatchMode.COMPUTER)
+                                viewModel.dismissBluetoothResume()
+                                navController.navigate(DifficultyRoute) { launchSingleTop = true }
+                            }
+                        },
+                        onDismissBluetoothResume = { viewModel.dismissBluetoothResume() },
                         onResumeSaved = {
                             val resumed = viewModel.resumeSavedMatch()
                             if (resumed != null) {
@@ -377,7 +402,7 @@ fun BoardNestApp(
                         onModeChosen = { mode ->
                             when (mode) {
                                 MatchMode.COMPUTER -> navController.navigate(DifficultyRoute) { launchSingleTop = true }
-                                MatchMode.SAME_WIFI, MatchMode.BLUETOOTH -> {
+                                MatchMode.BLUETOOTH -> {
                                     viewModel.openNearbySession()
                                     navController.navigate(NearbyRoute) { launchSingleTop = true }
                                 }
@@ -394,6 +419,7 @@ fun BoardNestApp(
                         state = nearbyState,
                         profile = profile,
                         avatarBitmap = avatarBitmap,
+                        batterySaverEnabled = settings.batterySaverEnabled,
                         onBack = {
                             viewModel.leaveMultiplayerSession()
                             navController.popBackStack()
@@ -401,25 +427,15 @@ fun BoardNestApp(
                         onSelectTab = { viewModel.setNearbyTab(it) },
                         onStartScan = { viewModel.startNearbyScan() },
                         onHostRoom = { viewModel.hostNearbyRoom() },
-                        onJoinRoom = { viewModel.joinNearbyRoom(it) },
-                        onSwitchGameForRoom = { viewModel.switchToGameForRoom(it) },
-                        onSubmitJoinCode = { viewModel.submitJoinCodeOrIp(it) },
-                        onImportQrPhoto = { viewModel.importQrPhoto(it) },
                         onConnectPairedBluetooth = { viewModel.connectPairedBluetoothDevice(it) },
                         onFindUnpairedPhones = { viewModel.findUnpairedBluetoothPhones() },
-                        onSwitchToClassicBluetooth = { viewModel.switchToClassicBluetooth() },
-                        onSwitchToWifiDirect = { viewModel.switchToWifiDirectOnly() },
                         onRefreshPairedDevices = { viewModel.refreshPairedBluetoothDevices() },
                         onCancelConnect = { viewModel.cancelNearbyConnect() },
-                        onOpenDebugPreviewLobby = { viewModel.openDebugPreviewLobby() },
                         onUpdateProfileName = {
                             viewModel.updateProfileDisplayName(it)
                             viewModel.syncMultiplayerProfile()
                         },
-                        onPhotoPicked = {
-                            viewModel.setProfilePhoto(it)
-                            viewModel.syncMultiplayerProfile()
-                        },
+                        onPhotoPicked = { viewModel.setProfilePhoto(it) },
                         onOpenSettings = { openSettings(false) },
                     )
                 }
@@ -440,6 +456,7 @@ fun BoardNestApp(
                         onToggleReady = { viewModel.toggleLobbyReady() },
                         onUpdateRules = { viewModel.updateLobbyRules(it) },
                         onStartMatch = { viewModel.startMultiplayerMatch() },
+                        onSwapColors = { viewModel.swapLobbyColors() },
                         onUpdateProfileName = {
                             viewModel.updateProfileDisplayName(it)
                             viewModel.syncMultiplayerProfile()
@@ -458,10 +475,20 @@ fun BoardNestApp(
                         settings = settings,
                         profile = profile,
                         avatarBitmap = avatarBitmap,
+                        savedGuests = savedGuests,
+                        onRemoveSavedGuest = { viewModel.removeSavedGuestName(it) },
+                        onSwapTwoPlayerColors = { viewModel.swapLobbyColors() },
+                        selectedSeriesFormat = selectedSeriesFormat,
+                        onSelectSeriesFormat = { selectedSeriesFormat = it },
+                        selectedTimerPreset = selectedTimerPreset,
+                        onSelectTimerPreset = { selectedTimerPreset = it },
                         onBack = { navController.popBackStack() },
                         onOpenSettings = { openSettings(false) },
                         onCycleSeatKind = { viewModel.cycleSeatKind(it) },
-                        onUpdateSeatName = { idx, name -> viewModel.updateSeatName(idx, name) },
+                        onUpdateSeatName = { idx, name ->
+                            viewModel.updateSeatName(idx, name)
+                            if (idx > 0 && name.isNotBlank()) viewModel.addSavedGuestName(name)
+                        },
                         onSelectGridSize = { viewModel.selectDotsGridSize(it) },
                         onStart = {
                             val gameId = viewModel.startConfiguredMatch()
@@ -829,6 +856,7 @@ fun BoardNestApp(
                     PausedScreen(
                         activeGameId = effectiveActiveGame,
                         isMultiplayer = isMpActive,
+                        batterySaverEnabled = settings.batterySaverEnabled,
                         onLeaveMultiplayer = {
                             viewModel.leaveMultiplayerSession()
                             navController.navigate(HomeRoute) {
@@ -1146,6 +1174,16 @@ fun BoardNestApp(
                         }
                     }
 
+                    val latestReplay = remember(replays, effectiveSummary?.gameId) {
+                        val gId = effectiveSummary?.gameId
+                        if (gId == GameId.CHESS || gId == GameId.SHOLO_GUTI) {
+                            replays.firstOrNull { it.gameId == gId }
+                        } else null
+                    }
+                    val shareGameTitle = effectiveSummary?.gameId?.let {
+                        com.example.ui.screens.gameDisplayName(it)
+                    } ?: "BoardNest"
+
                     ResultScreen(
                         summary = effectiveSummary,
                         stats = stats,
@@ -1158,6 +1196,44 @@ fun BoardNestApp(
                         rematchLabelOverride = rematchLabel,
                         rematchEnabled = !(isMpActive && !mpOverlay.isHost && mpOverlay.rematchStatus == RematchStatus.WAITING_FOR_HOST),
                         rematchNote = rematchNote,
+                        batterySaverEnabled = settings.batterySaverEnabled,
+                        winReasonText = effectiveSummary?.let { WinReason.resolve(it.gameId, it.outcome.isDraw, it.outcome.reason).label },
+                        onReplay = if (latestReplay != null) {
+                            {
+                                selectedReplay = latestReplay
+                                navController.navigate(ReplayRoute) { launchSingleTop = true }
+                            }
+                        } else null,
+                        onShareResult = if (effectiveSummary != null) {
+                            {
+                                appScope.launch {
+                                    val playersLine = standings.take(2).joinToString(" vs ") { it.name }
+                                        .ifBlank { profile.safeDisplayName() }
+                                    val scoreLine = standings.take(2).joinToString(" – ") { it.scoreValue.toString() }
+                                        .ifBlank { effectiveSummary.primaryStatValue }
+                                    val headline = when {
+                                        effectiveSummary.outcome.isDraw -> "Draw"
+                                        effectiveSummary.humanWon -> "Victory"
+                                        else -> "${effectiveSummary.winnerName} Won"
+                                    }
+                                    ResultShareCardRenderer.renderAndShare(
+                                        context = context,
+                                        data = ShareCardData(
+                                            gameId = effectiveSummary.gameId,
+                                            gameTitle = shareGameTitle,
+                                            headline = headline,
+                                            winReason = WinReason.resolve(
+                                                effectiveSummary.gameId,
+                                                effectiveSummary.outcome.isDraw,
+                                                effectiveSummary.outcome.reason,
+                                            ).label,
+                                            playersLine = playersLine,
+                                            scoreLine = scoreLine,
+                                        ),
+                                    )
+                                }
+                            }
+                        } else null,
                         onRematch = {
                             if (isMpActive) {
                                 if (mpOverlay.isHost && mpOverlay.rematchStatus == RematchStatus.REQUESTED_BY_GUEST) {
@@ -1189,6 +1265,19 @@ fun BoardNestApp(
                         avatarBitmap = avatarBitmap,
                         profileError = profileError,
                         isLiveMultiplayer = isLiveMpMatch,
+                        stats = stats,
+                        replays = replays,
+                        onSelectFrameStyle = { viewModel.setAvatarFrameStyle(it) },
+                        onVolumeChange = { viewModel.setVolumePercent(it) },
+                        onPreviewVolumeTick = { viewModel.previewVolumeTick() },
+                        onToggleBatterySaver = { viewModel.setBatterySaverEnabled(!settings.batterySaverEnabled) },
+                        onSelectBoardTheme = { viewModel.setBoardTheme(it) },
+                        onSelectDiceStyle = { viewModel.setDiceStyle(it) },
+                        onSelectChessPieceSet = { viewModel.setChessPieceSet(it) },
+                        onOpenReplay = { rec ->
+                            selectedReplay = rec
+                            navController.navigate(ReplayRoute) { launchSingleTop = true }
+                        },
                         onBack = {
                             if (autoPausedForSettings) {
                                 viewModel.setMatchPaused(false)
@@ -1214,6 +1303,19 @@ fun BoardNestApp(
                         onToggleColorBlind = { viewModel.toggleColorBlindMarks() },
                     )
                 }
+
+                composable<ReplayRoute> {
+                    val rec = selectedReplay
+                    if (rec != null) {
+                        ReplayScreen(
+                            record = rec,
+                            boardTheme = settings.boardTheme,
+                            chessPieceSet = settings.chessPieceSet,
+                            onBack = { navController.popBackStack() },
+                            onOpenSettings = { openSettings(false) },
+                        )
+                    }
+                }
             }
 
             HostDisconnectedDialog(
@@ -1225,6 +1327,16 @@ fun BoardNestApp(
                     }
                 },
             )
+
+            pendingCropBitmap?.let { cropBmp ->
+                com.example.ui.components.AvatarCropperDialog(
+                    sourceBitmap = cropBmp,
+                    onCancel = { viewModel.cancelAvatarCropper() },
+                    onSave = { diameterPx, transform ->
+                        viewModel.saveCroppedAvatar(diameterPx, transform)
+                    },
+                )
+            }
         }
     }
 }

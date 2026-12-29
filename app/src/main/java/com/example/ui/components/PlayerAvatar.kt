@@ -26,14 +26,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.ui.theme.BnBackground
+import com.example.data.AvatarFrameStyle
 import com.example.ui.theme.BnGold
 import com.example.ui.theme.BnSurfaceElevated
 import com.example.ui.theme.BnTextPrimary
 
+val FrameSlateSilver = Color(0xFF9BA7B4)
+
 /**
  * Reusable circular avatar supporting either a saved local photo bitmap
- * or 4 minimal geometric monogram presets matching BoardNest's dark navy & gold palette.
+ * or 4 minimal geometric monogram presets, plus selectable Avatar Frame Ring styles
+ * (Classic Gold, Slate Silver, Seat Color).
  */
 @Composable
 fun PlayerAvatar(
@@ -41,12 +44,18 @@ fun PlayerAvatar(
     ringColor: Color,
     avatarBitmap: Bitmap? = null,
     styleIndex: Int = 0,
+    frameStyle: AvatarFrameStyle = AvatarFrameStyle.SEAT_COLOR,
     size: Dp = 64.dp,
     contentDescription: String? = null,
     modifier: Modifier = Modifier,
 ) {
     val initial = remember(displayName) {
         displayName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "P"
+    }
+    val resolvedBorderColor = when (frameStyle) {
+        AvatarFrameStyle.CLASSIC_GOLD -> BnGold
+        AvatarFrameStyle.SLATE_SILVER -> FrameSlateSilver
+        AvatarFrameStyle.SEAT_COLOR -> ringColor
     }
     val fontSize = (size.value * 0.40f).sp
 
@@ -55,7 +64,11 @@ fun PlayerAvatar(
             .size(size)
             .clip(CircleShape)
             .background(BnSurfaceElevated)
-            .border(width = (size.value * 0.045f).coerceIn(1.5f, 3f).dp, color = ringColor, shape = CircleShape),
+            .border(
+                width = (size.value * 0.048f).coerceIn(1.5f, 3f).dp,
+                color = resolvedBorderColor,
+                shape = CircleShape
+            ),
         contentAlignment = Alignment.Center,
     ) {
         if (avatarBitmap != null) {
@@ -72,7 +85,6 @@ fun PlayerAvatar(
                 val center = Offset(side / 2f, side / 2f)
                 when (preset) {
                     0 -> {
-                        // Subtle inner ring monogram
                         drawCircle(
                             color = ringColor.copy(alpha = 0.22f),
                             radius = side * 0.38f,
@@ -81,11 +93,13 @@ fun PlayerAvatar(
                         )
                     }
                     1 -> {
-                        // Solid muted player fill
-                        drawCircle(color = ringColor.copy(alpha = 0.28f), radius = side * 0.5f, center = center)
+                        drawCircle(
+                            color = ringColor.copy(alpha = 0.28f),
+                            radius = side * 0.5f,
+                            center = center
+                        )
                     }
                     2 -> {
-                        // Subtle rotated diamond accent matching BoardNest emblem
                         val d = side * 0.54f
                         rotate(45f, pivot = center) {
                             drawRect(
@@ -97,7 +111,6 @@ fun PlayerAvatar(
                         }
                     }
                     else -> {
-                        // Dual accent arc corner mark
                         drawArc(
                             color = BnGold.copy(alpha = 0.45f),
                             startAngle = -45f,

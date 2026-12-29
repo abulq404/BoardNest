@@ -227,7 +227,7 @@ class LudoEngineTest {
         val moved = engine.applyMove(rolled, 0, LudoMove.MoveToken(0)).newState
         val restored = engine.deserialize(engine.serialize(moved))
         assertEquals(engine.stateChecksum(moved), engine.stateChecksum(restored))
-        assertTrue(engine.canUndo(restored, MatchMode.COMPUTER))
+        assertFalse(engine.canUndo(restored, MatchMode.COMPUTER))
         val undone = engine.undo(restored)
         assertNotNull(undone)
         assertEquals(-1, undone!!.tokenProgress[0][0])

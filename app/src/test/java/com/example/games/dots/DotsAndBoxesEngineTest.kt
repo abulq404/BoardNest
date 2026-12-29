@@ -115,9 +115,9 @@ class DotsAndBoxesEngineTest {
 
         val closed = engine.applyMove(state, 1, DotsEdgeMove(EdgeOrientation.VERTICAL, 0, 1)).newState
         assertEquals(1, closed.scores[1])
-        assertTrue(engine.canUndo(closed, MatchMode.COMPUTER))
-        assertTrue(engine.canUndo(closed, MatchMode.PASS_AND_PLAY))
-        assertFalse(engine.canUndo(closed, MatchMode.SAME_WIFI))
+        assertFalse(engine.canUndo(closed, MatchMode.COMPUTER))
+        assertFalse(engine.canUndo(closed, MatchMode.PASS_AND_PLAY))
+        assertFalse(engine.canUndo(closed, MatchMode.BLUETOOTH))
         assertFalse(engine.canUndo(closed, MatchMode.BLUETOOTH))
 
         val undone = engine.undo(closed)

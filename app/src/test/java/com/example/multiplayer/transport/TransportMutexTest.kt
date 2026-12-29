@@ -69,7 +69,7 @@ class TransportMutexTest {
             roomCode = "4829",
             hostName = "Host",
             gameId = "LUDO",
-            transportType = TransportType.WIFI_STAR,
+            transportType = TransportType.BLUETOOTH_P2P,
             currentPlayers = 1,
             maxPlayers = 4,
             isWrongGame = false,
@@ -77,12 +77,12 @@ class TransportMutexTest {
             hostPort = null,
         )
         val lanBeacon = DiscoveredRoom(
-            endpointId = "lan_192.168.1.5_49500",
+            endpointId = "bt_192.168.1.5_49500",
             roomId = "room_4829",
             roomCode = "4829",
             hostName = "Nasim",
             gameId = "LUDO",
-            transportType = TransportType.LOCAL_LAN,
+            transportType = TransportType.BLUETOOTH_P2P,
             currentPlayers = 1,
             maxPlayers = 4,
             isWrongGame = false,
@@ -90,12 +90,12 @@ class TransportMutexTest {
             hostPort = 49500,
         )
         val wrongGame = DiscoveredRoom(
-            endpointId = "nearby_xyz",
+            endpointId = "bt_xyz",
             roomId = "room_1100",
             roomCode = "1100",
             hostName = "Karim",
             gameId = "CHESS",
-            transportType = TransportType.WIFI_STAR,
+            transportType = TransportType.BLUETOOTH_P2P,
             currentPlayers = 1,
             maxPlayers = 2,
             isWrongGame = true,

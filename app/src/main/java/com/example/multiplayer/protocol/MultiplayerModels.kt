@@ -1,22 +1,22 @@
 package com.example.multiplayer.protocol
 
+import com.example.core.engine.SeriesFormat
+import com.example.core.engine.TurnTimerPreset
 import kotlinx.serialization.Serializable
 
-const val PROTOCOL_VERSION: Int = 1
+const val PROTOCOL_VERSION: Int = 2
 const val MAX_PAYLOAD_BYTES: Int = 65_536
 const val MAX_DISPLAY_NAME_LENGTH: Int = 16
-const val MAX_AVATAR_BYTES: Int = 40_960
+const val MAX_AVATAR_BYTES: Int = 36_864
 const val HEARTBEAT_INTERVAL_MS: Long = 3_000L
 const val RECONNECT_TIMEOUT_MS: Long = 30_000L
 const val AFK_TIMEOUT_THRESHOLD: Int = 3
 const val ROOM_SCAN_TIMEOUT_MS: Long = 15_000L
-const val NEARBY_SERVICE_ID: String = "com.boardnest.game.v1"
+const val NEARBY_SERVICE_ID: String = "com.boardnest.game.v2"
 
 @Serializable
 enum class TransportType {
-    WIFI_STAR,
     BLUETOOTH_P2P,
-    LOCAL_LAN,
     LOOPBACK
 }
 
@@ -35,6 +35,10 @@ enum class MessageType {
     PING,
     PONG,
     RECONNECT_REQ,
+    RESUME_MATCH_REQ,
+    REACTION,
+    AVATAR_REQUEST,
+    AVATAR_CHUNK,
     LEAVE,
     HOST_CLOSING,
     REMATCH_REQ,
@@ -82,7 +86,9 @@ data class PeerProfileDto(
     val displayName: String,
     val avatarStyleIndex: Int = 0,
     val preferredColorIndex: Int = 0,
-    val avatarBytesBase64: String? = null
+    val avatarBytesBase64: String? = null,
+    val avatarHash: String? = null,
+    val frameStyleIndex: Int = 0
 )
 
 @Serializable
@@ -117,6 +123,8 @@ data class LobbySeatDto(
     val colorIndex: Int = 0,
     val avatarStyleIndex: Int = 0,
     val avatarBytesBase64: String? = null,
+    val avatarHash: String? = null,
+    val frameStyleIndex: Int = 0,
     val isReady: Boolean = false,
     val isConnected: Boolean = true,
     val consecutiveTimeouts: Int = 0
@@ -137,19 +145,23 @@ data class LobbyUpdatePayload(
 @Serializable
 data class StartGamePayload(
     val roomId: String,
+    val matchId: String = "",
     val gameId: String,
     val rulesJson: String,
     val initialStateJson: String,
     val stateChecksum: String,
     val seats: List<LobbySeatDto>,
+    val seatAssignments: List<SeatAssignment> = emptyList(),
     val turnSeq: Int = 0,
     val turnDeadlineMs: Long = 0L,
-    val turnDurationSeconds: Int = 30
+    val turnDurationSeconds: Int = 30,
+    val turnTimerPreset: TurnTimerPreset = TurnTimerPreset.NORMAL,
+    val seriesFormat: SeriesFormat = SeriesFormat.SINGLE
 )
 
 @Serializable
 data class PlayerActionPayload(
-    val actionKind: String, // "ROLL_REQUEST", "LUDO_MOVE", "DOTS_EDGE", "SHOLO_MOVE", "SHOLO_END_CHAIN", "READY_TOGGLE", "PROFILE_UPDATE", "RULES_UPDATE"
+    val actionKind: String,
     val seatIndex: Int,
     val turnSeq: Int,
     val actionJson: String = "{}",
@@ -188,7 +200,8 @@ data class StateSnapshotPayload(
     val seats: List<LobbySeatDto>,
     val verifiedRollsCount: Int = 0,
     val hasIntegrityMismatch: Boolean = false,
-    val lastEventMessage: String? = null
+    val lastEventMessage: String? = null,
+    val winReasonCode: String? = null
 )
 
 @Serializable
@@ -216,6 +229,34 @@ data class ReconnectReqPayload(
     val peerId: String,
     val lastKnownSeq: Long,
     val profile: PeerProfileDto
+)
+
+@Serializable
+data class ResumeMatchReqPayload(
+    val matchId: String,
+    val peerId: String,
+    val lastKnownSeq: Long,
+    val profile: PeerProfileDto
+)
+
+@Serializable
+data class ReactionPayload(
+    val reactionCode: String,
+    val senderSeatIndex: Int,
+    val sentAtMs: Long = 0L
+)
+
+@Serializable
+data class AvatarRequestPayload(
+    val hash: String
+)
+
+@Serializable
+data class AvatarChunkPayload(
+    val hash: String,
+    val index: Int,
+    val totalChunks: Int,
+    val dataBase64: String
 )
 
 @Serializable
@@ -288,5 +329,7 @@ data class LobbyRulesDto(
     val sholoQuickRace: Boolean = false,
     val carromPreset: String = "CLASSIC",
     val chessClockSeconds: Int = 600,
-    val ticTacToeVariant: String = "CLASSIC"
+    val ticTacToeVariant: String = "CLASSIC",
+    val turnTimerPreset: TurnTimerPreset = TurnTimerPreset.NORMAL,
+    val seriesFormat: SeriesFormat = SeriesFormat.SINGLE
 )

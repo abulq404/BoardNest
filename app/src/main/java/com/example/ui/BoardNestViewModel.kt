@@ -48,18 +48,21 @@ import com.example.multiplayer.session.MultiplayerSessionHolder
 import com.example.multiplayer.session.MultiplayerSessionManager
 import com.example.multiplayer.session.NearbyTab
 import com.example.multiplayer.session.NearbyUiState
+import com.example.data.AvatarCropMath
+import com.example.data.AvatarFrameStyle
+import com.example.data.BluetoothResumeRecord
+import com.example.data.BoardThemeId
+import com.example.data.ChessPieceSetId
+import com.example.data.DiceStyleId
+import com.example.data.MatchReplayRecord
+import com.example.data.SavedGuestsStore
+import com.example.multiplayer.session.QuickReaction
 import com.example.multiplayer.transport.BluetoothRfcommTransport
-import com.example.multiplayer.transport.CompositeWifiTransport
 import com.example.multiplayer.transport.DiscoveredRoom
-import com.example.multiplayer.transport.JoinLinkData
-import com.example.multiplayer.transport.JoinLinkParser
-import com.example.multiplayer.transport.LocalLanTransport
 import com.example.multiplayer.transport.LoopbackFakeTransport
 import com.example.multiplayer.transport.LoopbackHub
-import com.example.multiplayer.transport.NearbyConnectionsTransport
 import com.example.multiplayer.transport.NearbyPermissionHelper
 import com.example.multiplayer.transport.PairedBluetoothDeviceInfo
-import com.example.multiplayer.transport.QrCodeUtil
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -167,6 +170,15 @@ class BoardNestViewModel(application: Application) : AndroidViewModel(applicatio
     val stats: StateFlow<StatsState> = repository.statsFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, StatsState())
 
+    val savedGuests: StateFlow<List<String>> = repository.savedGuestsFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val replays: StateFlow<List<MatchReplayRecord>> = repository.replaysFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val bluetoothResume: StateFlow<BluetoothResumeRecord?> = repository.bluetoothResumeFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
     val activeGameId: StateFlow<GameId?> = sessionController.activeGameId
     val dotsSession: StateFlow<DotsSessionUiState> = sessionController.session
     val ludoSession: StateFlow<LudoSessionUiState> = sessionController.ludoSession
@@ -202,6 +214,14 @@ class BoardNestViewModel(application: Application) : AndroidViewModel(applicatio
     private val _avatarBitmap = MutableStateFlow<Bitmap?>(null)
     val avatarBitmap: StateFlow<Bitmap?> = _avatarBitmap.asStateFlow()
 
+    private val _pendingCropBitmap = MutableStateFlow<Bitmap?>(null)
+    val pendingCropBitmap: StateFlow<Bitmap?> = _pendingCropBitmap.asStateFlow()
+
+    private val _peerAvatarBitmaps = MutableStateFlow<Map<String, Bitmap>>(emptyMap())
+    val peerAvatarBitmaps: StateFlow<Map<String, Bitmap>> = _peerAvatarBitmaps.asStateFlow()
+
+    private var cachedLocalAvatarBytes: ByteArray? = null
+
     private val _setup = MutableStateFlow(SetupUiState())
     val setup: StateFlow<SetupUiState> = _setup.asStateFlow()
 
@@ -209,9 +229,23 @@ class BoardNestViewModel(application: Application) : AndroidViewModel(applicatio
     val profileError: StateFlow<String?> = _profileError.asStateFlow()
 
     init {
+        multiplayerSession.configureAvatarCallbacks(
+            localBytesProvider = { cachedLocalAvatarBytes },
+            hasCached = { hash -> avatarStore.hasPeerAvatarCached(hash) },
+            onReceived = { hash, bytes ->
+                viewModelScope.launch {
+                    avatarStore.savePeerAvatar(hash, bytes)
+                    val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    if (bmp != null) {
+                        _peerAvatarBitmaps.update { it + (hash to bmp) }
+                    }
+                }
+            }
+        )
         viewModelScope.launch {
             settings.collect { current ->
                 feedback.soundEnabled = current.soundEnabled
+                feedback.volumePercent = current.volumePercent
                 feedback.vibrationEnabled = current.vibrationEnabled
             }
         }
@@ -244,6 +278,7 @@ class BoardNestViewModel(application: Application) : AndroidViewModel(applicatio
             }
         }
         viewModelScope.launch {
+            cachedLocalAvatarBytes = avatarStore.loadBytes()
             _avatarBitmap.value = avatarStore.loadBitmap()
         }
     }
@@ -391,26 +426,115 @@ class BoardNestViewModel(application: Application) : AndroidViewModel(applicatio
     fun setProfilePhoto(uri: Uri) {
         viewModelScope.launch {
             _profileError.value = null
-            avatarStore.saveFromUri(uri)
-                .onSuccess {
+            val preview = avatarStore.loadPreviewBitmap(uri)
+            if (preview != null) {
+                _pendingCropBitmap.value = preview
+            } else {
+                _profileError.value = "Could not load that image. Try another photo."
+            }
+        }
+    }
+
+    fun cancelAvatarCropper() {
+        _pendingCropBitmap.value?.let { if (!it.isRecycled) it.recycle() }
+        _pendingCropBitmap.value = null
+    }
+
+    fun saveCroppedAvatar(cropDiameterPx: Float, transform: AvatarCropMath.CropTransform) {
+        val src = _pendingCropBitmap.value ?: return
+        viewModelScope.launch {
+            _profileError.value = null
+            avatarStore.saveCroppedBitmap(src, cropDiameterPx, transform)
+                .onSuccess { saved ->
+                    if (!src.isRecycled) src.recycle()
+                    _pendingCropBitmap.value = null
+                    cachedLocalAvatarBytes = saved.bytes
                     _avatarBitmap.value = avatarStore.loadBitmap()
-                    val updated = profile.value.copy(hasLocalPhoto = true)
+                    val updated = profile.value.copy(hasLocalPhoto = true, avatarHash = saved.hash)
                     repository.saveProfile(updated)
+                    syncMultiplayerProfile()
                     feedback.playTap()
                 }
                 .onFailure {
-                    _profileError.value = "Could not load that image. Try another photo."
+                    _pendingCropBitmap.value = null
+                    _profileError.value = "Could not crop that image. Try another photo."
                 }
         }
+    }
+
+    fun setAvatarFrameStyle(style: AvatarFrameStyle) {
+        feedback.playTap()
+        viewModelScope.launch {
+            repository.saveProfile(profile.value.copy(frameStyle = style))
+            syncMultiplayerProfile()
+        }
+    }
+
+    fun setVolumePercent(percent: Int) {
+        val clamped = percent.coerceIn(0, 100)
+        feedback.volumePercent = clamped
+        viewModelScope.launch {
+            repository.saveSettings(settings.value.copy(volumePercent = clamped))
+        }
+    }
+
+    fun previewVolumeTick() {
+        feedback.playTap()
+    }
+
+    fun setBatterySaverEnabled(enabled: Boolean) {
+        feedback.playTap()
+        viewModelScope.launch {
+            repository.saveSettings(settings.value.copy(batterySaverEnabled = enabled))
+        }
+    }
+
+    fun setBoardTheme(theme: BoardThemeId) {
+        feedback.playTap()
+        viewModelScope.launch {
+            repository.saveSettings(settings.value.copy(boardTheme = theme))
+        }
+    }
+
+    fun setDiceStyle(style: DiceStyleId) {
+        feedback.playTap()
+        viewModelScope.launch {
+            repository.saveSettings(settings.value.copy(diceStyle = style))
+        }
+    }
+
+    fun setChessPieceSet(pieceSet: ChessPieceSetId) {
+        feedback.playTap()
+        viewModelScope.launch {
+            repository.saveSettings(settings.value.copy(chessPieceSet = pieceSet))
+        }
+    }
+
+    fun addSavedGuestName(name: String) {
+        viewModelScope.launch {
+            repository.saveGuestNames(SavedGuestsStore.addName(savedGuests.value, name))
+        }
+    }
+
+    fun removeSavedGuestName(name: String) {
+        viewModelScope.launch {
+            repository.saveGuestNames(SavedGuestsStore.removeName(savedGuests.value, name))
+        }
+    }
+
+    fun dismissBluetoothResume() {
+        viewModelScope.launch { repository.clearBluetoothResume() }
     }
 
     fun removeProfilePhoto() {
         feedback.playTap()
         viewModelScope.launch {
             avatarStore.deleteAvatar()
+            cachedLocalAvatarBytes = null
             _avatarBitmap.value = null
-            val updated = profile.value.copy(hasLocalPhoto = false, avatarBytesBase64 = null)
+            val updated = profile.value.copy(hasLocalPhoto = false, avatarBytesBase64 = null, avatarHash = null)
             repository.saveProfile(updated)
+            syncMultiplayerProfile()
         }
     }
 
@@ -530,25 +654,13 @@ class BoardNestViewModel(application: Application) : AndroidViewModel(applicatio
 
     private fun buildLocalPeerProfile(): PeerProfileDto {
         val prof = profile.value
-        val avatarB64 = _avatarBitmap.value?.let { bmp ->
-            runCatching {
-                val out = ByteArrayOutputStream()
-                val scaled = if (bmp.width > 160 || bmp.height > 160) {
-                    Bitmap.createScaledBitmap(bmp, 160, 160, true)
-                } else bmp
-                scaled.compress(Bitmap.CompressFormat.JPEG, 70, out)
-                val bytes = out.toByteArray()
-                if (bytes.size <= com.example.multiplayer.protocol.MAX_AVATAR_BYTES) {
-                    ProfileValidator.encodeBase64(bytes)
-                } else null
-            }.getOrNull()
-        }
         return PeerProfileDto(
             peerId = prof.id,
             displayName = prof.safeDisplayName(),
             avatarStyleIndex = prof.avatarStyleIndex,
             preferredColorIndex = prof.preferredColorIndex,
-            avatarBytesBase64 = avatarB64
+            avatarHash = prof.avatarHash,
+            frameStyleIndex = prof.frameStyle.ordinal
         )
     }
 
@@ -595,32 +707,6 @@ class BoardNestViewModel(application: Application) : AndroidViewModel(applicatio
     fun openNearbySession(initialTab: NearbyTab = NearbyTab.JOIN) {
         val cfg = _setup.value
         val app = getApplication<Application>()
-        val hasPlayServices = NearbyPermissionHelper.isPlayServicesAvailable(app)
-        val useLanFallbackOnly = cfg.selectedMode == MatchMode.SAME_WIFI && !hasPlayServices
-        // Use Classic Bluetooth RFCOMM as the PRIMARY rock-solid Bluetooth engine (no 8029, no GPS on API 31+)
-        val transport = when {
-            cfg.selectedMode == MatchMode.BLUETOOTH -> BluetoothRfcommTransport(app)
-            useLanFallbackOnly -> LocalLanTransport(app)
-            else -> CompositeWifiTransport(app)
-        }
-        val usingClassicBt = transport is BluetoothRfcommTransport
-        _isMultiplayerActive.value = true
-        multiplayerSession.attachTransport(
-            newTransport = transport,
-            gameId = cfg.selectedGame,
-            mode = cfg.selectedMode,
-            profile = buildLocalPeerProfile(),
-            usingLocalWifiFallback = useLanFallbackOnly,
-            usingClassicBluetoothFallback = usingClassicBt,
-            initialTab = initialTab
-        )
-        observeBluetoothTransport(transport as? BluetoothRfcommTransport)
-        refreshPairedBluetoothDevices()
-    }
-
-    fun switchToClassicBluetooth(initialTab: NearbyTab = NearbyTab.JOIN) {
-        val cfg = _setup.value
-        val app = getApplication<Application>()
         _setup.update { it.copy(selectedMode = MatchMode.BLUETOOTH) }
         val transport = BluetoothRfcommTransport(app)
         _isMultiplayerActive.value = true
@@ -629,17 +715,10 @@ class BoardNestViewModel(application: Application) : AndroidViewModel(applicatio
             gameId = cfg.selectedGame,
             mode = MatchMode.BLUETOOTH,
             profile = buildLocalPeerProfile(),
-            usingLocalWifiFallback = false,
-            usingClassicBluetoothFallback = true,
             initialTab = initialTab
         )
         observeBluetoothTransport(transport)
         refreshPairedBluetoothDevices()
-    }
-
-    fun switchToWifiDirectOnly() {
-        feedback.playTap()
-        multiplayerSession.switchToWifiDirectOnly()
     }
 
     fun refreshPairedBluetoothDevices() {
@@ -654,89 +733,16 @@ class BoardNestViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun setNearbyTab(tab: NearbyTab) = multiplayerSession.setNearbyTab(tab)
 
-    fun switchToGameForRoom(gameIdName: String) {
-        val targetGame = runCatching { GameId.valueOf(gameIdName.uppercase()) }.getOrNull() ?: return
-        _setup.update { it.copy(selectedGame = targetGame) }
-        openNearbySession(initialTab = NearbyTab.JOIN)
-        startNearbyScan()
-    }
-
-    /**
-     * Unified single-box join parser: accepts 4-digit Room Code, 8-char Crockford Secret Code,
-     * OR plain IPv4 address (uses fixed port 47821). Returns null on success, or error message.
-     */
-    fun submitJoinCodeOrIp(rawInput: String): String? {
-        val parsed = com.example.multiplayer.transport.JoinCodeCodec.parseJoinInput(rawInput)
-        return when (parsed) {
-            is com.example.multiplayer.transport.JoinCodeCodec.JoinInputResult.RoomCode -> {
-                multiplayerSession.matchOrWaitForRoomCode(parsed.code)
-                null
-            }
-            is com.example.multiplayer.transport.JoinCodeCodec.JoinInputResult.SecretCode -> {
-                multiplayerSession.connectDirectLan(
-                    ip = parsed.ip,
-                    port = com.example.multiplayer.transport.DiscoveryCodec.FIXED_GAME_PORT,
-                    targetRoomCode = "0000",
-                    targetGameId = _setup.value.selectedGame.name
-                )
-                null
-            }
-            is com.example.multiplayer.transport.JoinCodeCodec.JoinInputResult.DirectIp -> {
-                multiplayerSession.connectDirectLan(
-                    ip = parsed.ip,
-                    port = com.example.multiplayer.transport.DiscoveryCodec.FIXED_GAME_PORT,
-                    targetRoomCode = "0000",
-                    targetGameId = _setup.value.selectedGame.name
-                )
-                null
-            }
-            is com.example.multiplayer.transport.JoinCodeCodec.JoinInputResult.Invalid -> parsed.reason
-        }
-    }
-
-    fun connectManualIp(ip: String, portText: String, roomCode: String): Boolean {
-        val port = portText.trim().toIntOrNull() ?: com.example.multiplayer.transport.DiscoveryCodec.FIXED_GAME_PORT
-        if (!JoinLinkParser.isValidIpv4(ip) || port !in 1..65535 || roomCode.isBlank()) return false
-        multiplayerSession.connectDirectLan(ip.trim(), port, roomCode.trim(), _setup.value.selectedGame.name)
-        return true
-    }
-
     fun connectPairedBluetoothDevice(device: PairedBluetoothDeviceInfo) {
-        if (!nearbyState.value.usingClassicBluetoothFallback) {
-            switchToClassicBluetooth(NearbyTab.JOIN)
+        if (activeBtTransport == null) {
+            openNearbySession(NearbyTab.JOIN)
         }
         multiplayerSession.connectPairedBluetoothDevice(device)
     }
 
-    fun handleJoinDeepLink(rawUri: String): Boolean {
-        val parsed: JoinLinkData = JoinLinkParser.parse(rawUri) ?: return false
-        val targetGame = runCatching { GameId.valueOf(parsed.gameId.uppercase()) }.getOrDefault(_setup.value.selectedGame)
-        _setup.update { it.copy(selectedGame = targetGame, selectedMode = MatchMode.SAME_WIFI) }
-        openNearbySession(initialTab = NearbyTab.JOIN)
-        multiplayerSession.connectDirectLan(parsed.ip, parsed.port, parsed.roomCode, targetGame.name)
-        return true
-    }
+    fun swapLobbyColors() = multiplayerSession.swapLobbyColorsAsHost()
 
-    fun importQrPhoto(uri: Uri): Boolean {
-        val app = getApplication<Application>()
-        val raw = QrCodeUtil.decodeQrFromUri(app, uri) ?: return false
-        return handleJoinDeepLink(raw)
-    }
-
-    fun openDebugPreviewLobby() {
-        val cfg = _setup.value
-        val hub = LoopbackHub()
-        val transport = LoopbackFakeTransport("preview_host", hub)
-        _isMultiplayerActive.value = true
-        multiplayerSession.attachTransport(
-            newTransport = transport,
-            gameId = cfg.selectedGame,
-            mode = cfg.selectedMode,
-            profile = buildLocalPeerProfile(),
-            usingLocalWifiFallback = false
-        )
-        multiplayerSession.hostRoom(buildCurrentLobbyRules())
-    }
+    fun sendQuickReaction(reaction: QuickReaction): Boolean = multiplayerSession.sendReaction(reaction)
 
     fun startNearbyScan() = multiplayerSession.startScanning()
     fun hostNearbyRoom() = multiplayerSession.hostRoom(buildCurrentLobbyRules())

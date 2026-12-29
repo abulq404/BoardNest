@@ -140,8 +140,8 @@ class BluetoothLudoSyncTest {
         val hostSession = MultiplayerSessionManager(this, localPeerId = "h", enableBackgroundTimers = false)
         val guestSession = MultiplayerSessionManager(this, localPeerId = "g", enableBackgroundTimers = false)
 
-        hostSession.attachTransport(hostTransport, GameId.TIC_TAC_TOE, MatchMode.SAME_WIFI, PeerProfileDto("h", "Host"))
-        guestSession.attachTransport(guestTransport, GameId.TIC_TAC_TOE, MatchMode.SAME_WIFI, PeerProfileDto("g", "Guest"))
+        hostSession.attachTransport(hostTransport, GameId.TIC_TAC_TOE, MatchMode.BLUETOOTH, PeerProfileDto("h", "Host"))
+        guestSession.attachTransport(guestTransport, GameId.TIC_TAC_TOE, MatchMode.BLUETOOTH, PeerProfileDto("g", "Guest"))
 
         guestSession.startScanning()
         hostSession.hostRoom()

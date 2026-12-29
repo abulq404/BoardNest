@@ -40,13 +40,13 @@ class MultiplayerSessionTest {
         hostSession.attachTransport(
             hostTransport,
             GameId.DOTS_AND_BOXES,
-            MatchMode.SAME_WIFI,
+            MatchMode.BLUETOOTH,
             PeerProfileDto("host_id", "Rafi")
         )
         guestSession.attachTransport(
             guestTransport,
             GameId.DOTS_AND_BOXES,
-            MatchMode.SAME_WIFI,
+            MatchMode.BLUETOOTH,
             PeerProfileDto("guest_id", "Nila")
         )
 
@@ -144,10 +144,10 @@ class MultiplayerSessionTest {
         val hostSession = MultiplayerSessionManager(this, localPeerId = "h1", enableBackgroundTimers = false)
         val guestSession = MultiplayerSessionManager(this, localPeerId = "g1", enableBackgroundTimers = false)
 
-        hostSession.attachTransport(hostTransport, GameId.SHOLO_GUTI, MatchMode.SAME_WIFI, PeerProfileDto("h1", "Host"))
-        guestSession.attachTransport(guestTransport, GameId.SHOLO_GUTI, MatchMode.SAME_WIFI, PeerProfileDto("g1", "Guest"))
+        hostSession.attachTransport(hostTransport, GameId.SHOLO_GUTI, MatchMode.BLUETOOTH, PeerProfileDto("h1", "Host"))
+        guestSession.attachTransport(guestTransport, GameId.SHOLO_GUTI, MatchMode.BLUETOOTH, PeerProfileDto("g1", "Guest"))
 
-        assertEquals(2, hostSession.maxSeatsFor(GameId.SHOLO_GUTI, MatchMode.SAME_WIFI))
+        assertEquals(2, hostSession.maxSeatsFor(GameId.SHOLO_GUTI, MatchMode.BLUETOOTH))
 
         guestSession.startScanning()
         hostSession.hostRoom()

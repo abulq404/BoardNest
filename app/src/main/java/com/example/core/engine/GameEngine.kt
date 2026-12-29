@@ -19,14 +19,13 @@ enum class GameId(val minPlayers: Int, val maxPlayers: Int, val implementedPhase
 enum class MatchMode {
     COMPUTER,
     PASS_AND_PLAY,
-    SAME_WIFI,
     BLUETOOTH;
 
     val isOnlineOrNearby: Boolean
-        get() = this == SAME_WIFI || this == BLUETOOTH
+        get() = this == BLUETOOTH
 
     val supportsUndo: Boolean
-        get() = this == COMPUTER || this == PASS_AND_PLAY
+        get() = false
 }
 
 @Serializable
